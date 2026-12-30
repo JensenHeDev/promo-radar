@@ -27,6 +27,7 @@ type Store struct {
 	CronStatusFile string
 	CronLogFile    string
 	mu             sync.Mutex
+	dirsReady      bool
 	itemCache      []model.PromoItem
 	itemStat       os.FileInfo
 }
@@ -50,10 +51,17 @@ func New(baseDir string) *Store {
 
 // EnsureDirs creates data/ and inbox/ if missing.
 func (s *Store) EnsureDirs() error {
+	if s.dirsReady {
+		return nil
+	}
 	if err := os.MkdirAll(s.DataDir, 0o755); err != nil {
 		return err
 	}
-	return os.MkdirAll(s.InboxDir, 0o755)
+	if err := os.MkdirAll(s.InboxDir, 0o755); err != nil {
+		return err
+	}
+	s.dirsReady = true
+	return nil
 }
 
 func atomicWriteJSON[T any](s *Store, path string, v T) error {
@@ -234,10 +242,7 @@ func (s *Store) SaveProfile(profile model.UserProfile) (model.UserProfile, error
 }
 
 // LoadItems reads items.json or initializes an empty slice.
-func (s *Store) LoadItems() ([]model.PromoItem, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+func (s *Store) loadItemsLocked() ([]model.PromoItem, error) {
 	if err := s.EnsureDirs(); err != nil {
 		return nil, err
 	}
@@ -249,6 +254,8 @@ func (s *Store) LoadItems() ([]model.PromoItem, error) {
 		if werr := atomicWriteJSON(s, s.ItemsFile, empty); werr != nil {
 			return empty, werr
 		}
+		s.itemCache = empty
+		s.itemStat, _ = os.Stat(s.ItemsFile)
 		return empty, nil
 	}
 	if err != nil {
@@ -260,7 +267,7 @@ func (s *Store) LoadItems() ([]model.PromoItem, error) {
 		return nil, err
 	}
 	if s.itemStat != nil && os.SameFile(info, s.itemStat) && info.Size() == s.itemStat.Size() && info.ModTime().Equal(s.itemStat.ModTime()) {
-		return cloneItems(s.itemCache), nil
+		return s.itemCache, nil
 	}
 	raw, err := io.ReadAll(file)
 	if err != nil {
@@ -273,8 +280,26 @@ func (s *Store) LoadItems() ([]model.PromoItem, error) {
 	for i := range items {
 		items[i].Normalize()
 	}
-	s.itemStat, s.itemCache = info, cloneItems(items)
+	s.itemStat, s.itemCache = info, items
 	return items, nil
+}
+
+func (s *Store) LoadItems() ([]model.PromoItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := s.loadItemsLocked()
+	if err != nil {
+		return nil, err
+	}
+	return cloneItems(items), nil
+}
+
+// LoadItemsReadOnly returns a read-only view of cached items for hot read paths like dashboard serialization.
+// Callers must not mutate the returned slice or its elements.
+func (s *Store) LoadItemsReadOnly() ([]model.PromoItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadItemsLocked()
 }
 
 // SaveItems keeps the entire history. The old limit argument is accepted for compatibility.
@@ -290,8 +315,8 @@ func (s *Store) SaveItems(items []model.PromoItem, _ int) ([]model.PromoItem, er
 	if err := atomicWriteJSON(s, s.ItemsFile, items); err != nil {
 		return nil, err
 	}
-	s.itemStat = nil
-	s.itemCache = nil
+	s.itemCache = cloneItems(items)
+	s.itemStat, _ = os.Stat(s.ItemsFile)
 	return items, nil
 }
 

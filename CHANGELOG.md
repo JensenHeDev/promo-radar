@@ -1,5 +1,13 @@
 # 更新说明
 
+## 性能优化 · 2026-12-31
+
+- **HTTP Gzip 压缩**：在 `internal/server/server.go` 中为 `/api/dashboard` 等 JSON 接口与静态文本资源增加基于 `sync.Pool` 的 `gzip` 中间件（跳过 `/api/events` SSE 与二进制图片）。3,000 条模拟线报下，`/api/dashboard` 传输体积由 `2,568,162 B` 降至 `85,327 B`（↓ 96.7%），单次请求耗时由 `9.49 ms` 降至 `6.98 ms`，单次分配由 `16.82 MiB / 16,916 allocs` 降至 `3.06 MiB / 1,409 allocs`。
+- **只读缓存热路径**：在 `internal/storage/storage.go` 中为 `EnsureDirs` 增加短路标记，新增 `LoadItemsReadOnly()` 供仪表盘只读读取复用缓存切片，并在 `SaveItems` 后同步更新缓存。
+- **零分配规则匹配**：在 `internal/filter/filter.go` 中将 `hasASCIIWord` 与 `hasASCIIAlphaBoundary` 改为字节级大小写无关匹配，消除高频 `strings.ToLower` 分配（3,000 条规则重算内存分配 ↓ 19.3%）。
+- **构建体积精简**：使用 `-trimpath -ldflags="-s -w"` 编译，`promo-radar.exe` 体积由 `12,838,912 B`（12.24 MiB）降至 `9,083,392 B`（8.66 MiB，↓ 29.3%）。
+- **基准测试**：新增 `internal/server/perf_bench_test.go`（合成孤立数据），`go test ./...` 全包通过。
+
 ## [v1.0.0](https://github.com/JensenHeDev/promo-radar/releases/tag/v1.0.0) · 首次开源发布
 
 提供 Windows x64 单文件程序 `promo-radar.exe` 和校验文件 `SHA256SUMS.txt`。本次公开 Go 主程序、嵌入式网页、配套测试与文档。编译和运行步骤见 [README](README.md)。

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -72,11 +73,60 @@ func New(store *storage.Store, wealthCli *wealth.Client, staticFS fs.FS) *Server
 	return s
 }
 
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz *gzip.Writer
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	return g.gz.Write(b)
+}
+
+func shouldGzipPath(path string) bool {
+	if path == "/api/events" || path == "/favicon.ico" {
+		return false
+	}
+	lower := strings.ToLower(path)
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff2"} {
+		if strings.HasSuffix(lower, ext) {
+			return false
+		}
+	}
+	return true
+}
+
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !shouldGzipPath(r.URL.Path) || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		gz := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(w)
+		defer func() {
+			_ = gz.Close()
+			gz.Reset(io.Discard)
+			gzipWriterPool.Put(gz)
+		}()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Del("Content-Length")
+		next.ServeHTTP(&gzipResponseWriter{ResponseWriter: w, gz: gz}, r)
+	})
+}
+
 // Handler returns the HTTP handler for the server.
 func (s *Server) Handler() http.Handler {
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeError(w, 403, "不允许跨站修改") }))
-	return guard.Handler(http.HandlerFunc(s.serve))
+	return gzipMiddleware(guard.Handler(http.HandlerFunc(s.serve)))
 }
 
 func (s *Server) buildMux() *http.ServeMux {
@@ -562,7 +612,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items, err := s.Store.LoadItems()
+	items, err := s.Store.LoadItemsReadOnly()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -606,8 +656,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	matchedCount, maybeCount, filteredCount := 0, 0, 0
 	bankCount, vxCount, cashAlipayCount, otherCount := 0, 0, 0, 0
-	var unheld []model.PromoItem
-	for _, it := range items {
+	var unheld []*model.PromoItem
+	for i := range items {
+		it := &items[i]
 		switch it.Verdict {
 		case "matched":
 			matchedCount++

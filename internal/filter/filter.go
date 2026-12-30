@@ -264,19 +264,48 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
+func lowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func indexFoldASCII(s, sub string, start int) int {
+	n := len(sub)
+	if n == 0 {
+		return start
+	}
+	limit := len(s) - n
+	first := lowerASCIIByte(sub[0])
+	for i := start; i <= limit; i++ {
+		if lowerASCIIByte(s[i]) != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			if lowerASCIIByte(s[i+j]) != lowerASCIIByte(sub[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
+}
+
 func hasASCIIWord(text, alias string) bool {
-	lt := strings.ToLower(text)
-	la := strings.ToLower(alias)
 	start := 0
 	for {
-		idx := strings.Index(lt[start:], la)
-		if idx < 0 {
+		pos := indexFoldASCII(text, alias, start)
+		if pos < 0 {
 			return false
 		}
-		pos := start + idx
-		end := pos + len(la)
-		leftOK := pos == 0 || !isASCIIWordChar(lt[pos-1])
-		rightOK := end == len(lt) || !isASCIIWordChar(lt[end])
+		end := pos + len(alias)
+		leftOK := pos == 0 || !isASCIIWordChar(text[pos-1])
+		rightOK := end == len(text) || !isASCIIWordChar(text[end])
 		if leftOK && rightOK {
 			return true
 		}
@@ -285,18 +314,15 @@ func hasASCIIWord(text, alias string) bool {
 }
 
 func hasASCIIAlphaBoundary(text, alias string) bool {
-	lt := strings.ToLower(text)
-	la := strings.ToLower(alias)
 	start := 0
 	for {
-		idx := strings.Index(lt[start:], la)
-		if idx < 0 {
+		pos := indexFoldASCII(text, alias, start)
+		if pos < 0 {
 			return false
 		}
-		pos := start + idx
-		end := pos + len(la)
-		leftOK := pos == 0 || !isASCIIAlpha(lt[pos-1])
-		rightOK := end == len(lt) || !isASCIIAlpha(lt[end])
+		end := pos + len(alias)
+		leftOK := pos == 0 || !isASCIIAlpha(text[pos-1])
+		rightOK := end == len(text) || !isASCIIAlpha(text[end])
 		if leftOK && rightOK {
 			return true
 		}

@@ -29,7 +29,7 @@ cd promo-radar
 在仓库根目录构建并启动。
 
 ```powershell
-go build -o promo-radar.exe ./cmd/promo-radar
+go build -trimpath -ldflags="-s -w" -o promo-radar.exe ./cmd/promo-radar
 .\promo-radar.exe --addr 127.0.0.1:18765 --open
 ```
 
