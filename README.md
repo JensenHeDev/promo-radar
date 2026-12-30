@@ -4,6 +4,19 @@
 
 Go 服务内嵌网页资源，运行时无需 Node.js、Python 或独立数据库。项目采用 [MIT 许可证](LICENSE)。本次变更见[更新说明](CHANGELOG.md)。
 
+## Windows x64 直接下载
+
+[下载 promo-radar.exe](https://github.com/JensenHeDev/promo-radar/releases/latest/download/promo-radar.exe) · [版本说明](https://github.com/JensenHeDev/promo-radar/releases/latest) · [SHA-256 校验文件](https://github.com/JensenHeDev/promo-radar/releases/latest/download/SHA256SUMS.txt)
+
+将 EXE 放进有写入权限的独立文件夹。打开该文件夹中的 PowerShell，先用第一行命令核对哈希与同一版本的校验文件是否一致，再用第二行命令启动。
+
+```powershell
+Get-FileHash .\promo-radar.exe -Algorithm SHA256
+.\promo-radar.exe --addr 127.0.0.1:18765 --open
+```
+
+该命令仅允许本机访问。直接双击 EXE 会使用默认监听地址，允许局域网连接。升级时先正常退出旧程序并备份数据，再替换 EXE。
+
 ## 从源码启动
 
 准备 Git 和 Go 1.27.5 或与 [go.mod](go.mod) 兼容的更高版本。在 Windows PowerShell 中克隆仓库。
@@ -20,7 +33,11 @@ go build -o promo-radar.exe ./cmd/promo-radar
 .\promo-radar.exe --addr 127.0.0.1:18765 --open
 ```
 
-浏览器会打开 <http://127.0.0.1:18765>。仓库不包含编译产物。更改 `static/` 下的文件后需要重新构建。
+更改 `static/` 下的文件后需要重新构建。预编译程序在 GitHub Releases 中提供。
+
+## 首次使用
+
+使用上面的启动命令后，浏览器会打开 <http://127.0.0.1:18765>。
 
 1. 打开 **管理 → 卡包与规则**，选择设备，填写常用地区、银行和卡种。只需描述卡的适用条件，请勿输入卡号、验证码或网银密码。
 2. 首次启动时卡包和周期活动为空，定时扫描、推送和外部同步默认关闭。可先使用 **导入** 粘贴一条示例线报，如「上海招行信用卡满 100 元减 20 元，明天截止」。没有对应卡时查看 **未持卡**。

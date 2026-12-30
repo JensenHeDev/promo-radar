@@ -1,8 +1,8 @@
 # 更新说明
 
-## 首次开源发布
+## [v1.0.0](https://github.com/JensenHeDev/promo-radar/releases/tag/v1.0.0) · 首次开源发布
 
-本次公开 Windows Go 主程序、嵌入式网页、配套测试与文档。编译和运行步骤见 [README](README.md)。
+提供 Windows x64 单文件程序 `promo-radar.exe` 和校验文件 `SHA256SUMS.txt`。本次公开 Go 主程序、嵌入式网页、配套测试与文档。编译和运行步骤见 [README](README.md)。
 
 ### 首次使用与升级
 
