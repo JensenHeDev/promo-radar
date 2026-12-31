@@ -72,6 +72,20 @@ func nextOccurrenceDate(b model.RecurringBenefit, now time.Time) time.Time {
 
 // GenerateICS builds an iCalendar (.ics) feed for active recurring benefits.
 func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
+	return GenerateLocalized(benefits, now, "")
+}
+
+// GenerateLocalized changes only generated labels. Titles, user fields, UIDs,
+// recurrence rules and Shanghai wall times are shared across both languages.
+func GenerateLocalized(benefits []model.RecurringBenefit, now time.Time, language string) string {
+	name, summaryFormat := "立减金月度领取提醒", "【领立减金】%s (%s · 约%s元)"
+	none, seeLedger := "无", "见台账"
+	bank, schedule, threshold, path, notes := "银行/平台", "刷新周期", "门槛说明", "领取路径", "备注"
+	if language == "en" {
+		name, summaryFormat = "Promo Radar rewards", "Claim %s (%s · approx. CNY %s)"
+		none, seeLedger = "None", "See ledger"
+		bank, schedule, threshold, path, notes = "Bank/platform", "Schedule", "Requirements", "How to claim", "Notes"
+	}
 	dtstamp := now.UTC().Format("20060102T150405Z")
 	now = now.In(time.FixedZone("Asia/Shanghai", 8*60*60))
 	lines := []string{
@@ -80,7 +94,7 @@ func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
 		"PRODID:-//PromoRadar//Monthly Benefit Hub//CN",
 		"CALSCALE:GREGORIAN",
 		"METHOD:PUBLISH",
-		"X-WR-CALNAME:立减金月度领取提醒",
+		"X-WR-CALNAME:" + name,
 		"X-WR-TIMEZONE:Asia/Shanghai",
 	}
 
@@ -105,23 +119,23 @@ func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
 		}
 
 		valStr := strconv.FormatFloat(b.EstimatedValue, 'g', -1, 64)
-		summary := fmt.Sprintf("【领立减金】%s (%s · 约%s元)", b.Title, b.BankOrPlatform, valStr)
+		summary := fmt.Sprintf(summaryFormat, b.Title, b.BankOrPlatform, valStr)
 		thresh := b.ThresholdDesc
 		if thresh == "" {
-			thresh = "无"
+			thresh = none
 		}
 		cpath := b.ClaimPath
 		if cpath == "" {
-			cpath = "见台账"
+			cpath = seeLedger
 		}
 		descParts := []string{
-			fmt.Sprintf("银行/平台: %s (%s · %s)", b.BankOrPlatform, b.Region, b.RequiredTier),
-			"刷新周期: " + b.RefreshDay,
-			"门槛说明: " + thresh,
-			"领取路径: " + cpath,
+			fmt.Sprintf("%s: %s (%s · %s)", bank, b.BankOrPlatform, b.Region, b.RequiredTier),
+			schedule + ": " + b.RefreshDay,
+			threshold + ": " + thresh,
+			path + ": " + cpath,
 		}
 		if b.Notes != "" {
-			descParts = append(descParts, "备注: "+b.Notes)
+			descParts = append(descParts, notes+": "+b.Notes)
 		}
 		desc := icsEscape(strings.Join(descParts, "\n"))
 

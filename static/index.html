@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
-  <title>优惠雷达 · Promo Radar</title>
+  <title data-i18n="nav.title">优惠雷达 · Promo Radar</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=5">
   <script>
     try {
@@ -18,21 +18,24 @@
       root.dataset.theme = root.dataset.preference || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=6">
-  <script defer src="/static/radar.js?v=6"></script>
-  <script defer src="/static/views.js?v=7"></script>
-  <script defer src="/static/forms.js?v=7"></script>
-  <script defer src="/static/app.js?v=7"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <script defer src="/static/locale-zh-CN.js?v=8"></script>
+  <script defer src="/static/locale-en.js?v=8"></script>
+  <script defer src="/static/i18n.js?v=8"></script>
+  <script defer src="/static/radar.js?v=8"></script>
+  <script defer src="/static/views.js?v=8"></script>
+  <script defer src="/static/forms.js?v=8"></script>
+  <script defer src="/static/app.js?v=8"></script>
 </head>
 <body>
-  <a class="skip" href="#main">跳到主要内容</a>
+  <a class="skip" href="#main" data-i18n="nav.skip">跳到主要内容</a>
   <header class="mast">
     <div class="frame mast-inner">
-      <a class="brand" href="#feed" aria-label="优惠雷达首页">
+      <a class="brand" href="#feed" data-aria="nav.home" aria-label="优惠雷达首页">
         <img width="38" height="38" src="/static/favicon.svg?v=5" alt="">
-        <span>优惠雷达<small>PROMO RADAR</small></span>
+        <span><span data-i18n="nav.brand">优惠雷达</span><small>PROMO RADAR</small></span>
       </a>
-      <nav id="nav" aria-label="工作区"></nav>
+      <nav id="nav" data-aria="nav.workspace" aria-label="工作区"></nav>
       <div class="mast-actions">
         <button class="scan-status" id="scanStatusText" data-action="scan-settings" disabled>正在连接</button>
         <button class="primary" id="btnScanAll" data-action="scan" data-value="all" data-write disabled>立即扫描</button>
@@ -43,94 +46,109 @@
   <div class="frame">
     <div id="notice" role="status"></div>
     <main tabindex="-1" id="main" aria-busy="true">
-      <div class="loading" aria-label="正在载入数据">
-        <span class="sr-only">正在载入线报和收益</span>
+      <div class="loading" data-aria="nav.load" aria-label="正在载入数据">
+        <span class="sr-only" data-i18n="nav.loading">正在载入线报和收益</span>
         <div><i></i><i></i><i></i><i></i></div>
         <div><i></i><i></i></div>
       </div>
     </main>
   </div>
-  <noscript>请启用 JavaScript 查看优惠雷达。</noscript>
+  <noscript>请启用 JavaScript 查看优惠雷达。 Enable JavaScript to use Promo Radar.</noscript>
   <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
-  <dialog id="lightbox" aria-label="线报附图预览"></dialog>
+  <dialog id="lightbox" data-aria="nav.gallery" aria-label="线报附图预览"></dialog>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <template id="profileTemplate">
     <form id="profileForm" data-form="profile" autocomplete="off">
       <div class="sheet-scroll">
-        <div class="switches" id="manageSubTabs" role="group" aria-label="设置分区">
-          <button type="button" data-action="profile-tab" data-value="cards">卡包与规则</button>
-          <button type="button" data-action="profile-tab" data-value="notify">推送与 AI</button>
-          <button type="button" data-action="profile-tab" data-value="wealth">资产同步</button>
+        <div class="language-row">
+          <label for="uiLanguage" data-i18n="settings.language">界面语言</label>
+          <select id="uiLanguage" aria-describedby="languageHelp">
+            <option value="auto" data-i18n="settings.auto">跟随浏览器</option>
+            <option value="zh-CN" lang="zh-CN">简体中文</option>
+            <option value="en" lang="en">English</option>
+          </select>
+          <p class="help" id="languageHelp" data-i18n="settings.local">立即生效，仅保存在此浏览器。</p>
+        </div>
+        <div class="switches" id="manageSubTabs" role="group" data-aria="settings.tabs" aria-label="设置分区">
+          <button type="button" data-action="profile-tab" data-value="cards" data-i18n="settings.cards">卡包与规则</button>
+          <button type="button" data-action="profile-tab" data-value="notify" data-i18n="settings.notify">推送与 AI</button>
+          <button type="button" data-action="profile-tab" data-value="wealth" data-i18n="settings.sync">资产同步</button>
         </div>
         <fieldset id="profileFields">
           <section data-panel="cards">
             <div class="split">
-              <h3>我的银行卡</h3>
-              <button type="button" class="soft" data-action="add-card" data-write>添加银行卡</button>
+              <h3 data-i18n="settings.wallet">我的银行卡</h3>
+              <button type="button" class="soft" data-action="add-card" data-write data-i18n="settings.addCard">添加银行卡</button>
             </div>
-            <p class="help">按每张卡的银行、地区和账户类型匹配。备注请勿填写卡号或密码。</p>
+            <p class="help" data-i18n="settings.cardHelp">按每张卡的银行、地区和账户类型匹配。备注请勿填写卡号或密码。</p>
             <div id="cardsTableBody"></div>
-            <h3>匹配规则</h3>
+            <h3 data-i18n="settings.rules">匹配规则</h3>
             <div class="fields">
-              <label>手机设备<select id="profDevice"><option>iPhone</option><option>Android</option></select></label>
-              <label>最低优惠金额（元）<input id="profMinAmount" type="number" step=".01" min="0" inputmode="decimal" required></label>
-              <label>常驻地区<input id="profLivingRegions" placeholder="多项用逗号分隔"></label>
-              <label>已开通平台<input id="profPlatforms" placeholder="多项用逗号分隔"></label>
-              <label>屏蔽关键词<input id="profBlockedKeywords" placeholder="多项用逗号分隔"></label>
-              <label>扫描间隔（分钟，0 暂停）<input id="profScanInterval" type="number" min="0" max="1440" inputmode="numeric" required></label>
+              <label><span data-i18n="settings.device">手机设备</span><select id="profDevice"><option>iPhone</option><option>Android</option></select></label>
+              <label><span data-i18n="settings.min">最低优惠金额（元）</span><input id="profMinAmount" type="number" step=".01" min="0" inputmode="decimal" required></label>
+              <label><span data-i18n="settings.regions">常驻地区</span><input id="profLivingRegions" data-placeholder="settings.csv" placeholder="多项用逗号分隔"></label>
+              <label><span data-i18n="settings.platforms">已开通平台</span><input id="profPlatforms" data-placeholder="settings.csv" placeholder="多项用逗号分隔"></label>
+              <label><span data-i18n="settings.blocked">屏蔽关键词</span><input id="profBlockedKeywords" data-placeholder="settings.csv" placeholder="多项用逗号分隔"></label>
+              <label><span data-i18n="settings.interval">扫描间隔（分钟，0 暂停）</span><input id="profScanInterval" type="number" min="0" max="1440" inputmode="numeric" required></label>
             </div>
           </section>
           <section data-panel="notify" hidden>
-            <h3>推送设置</h3>
-            <label class="check"><input id="notifyEnabled" type="checkbox">启用外部推送</label>
+            <h3 data-i18n="settings.alerts">推送设置</h3>
+            <label class="check"><input id="notifyEnabled" type="checkbox"><span data-i18n="settings.enable">启用外部推送</span></label>
             <div class="fields">
-              <label>推送通道
+              <label><span data-i18n="settings.channel">推送通道</span>
                 <select id="notifyChannel">
-                  <option value="none">不启用</option>
-                  <option value="wxpusher">WxPusher 极简推送</option>
-                  <option value="serverchan">Server 酱</option>
+                  <option value="none" data-i18n="settings.none">不启用</option>
+                  <option value="wxpusher" data-i18n="settings.wx">WxPusher 极简推送</option>
+                  <option value="serverchan" data-i18n="settings.server">Server 酱</option>
                   <option value="pushplus">PushPlus</option>
-                  <option value="feishu">飞书机器人</option>
-                  <option value="dingtalk">钉钉机器人</option>
-                  <option value="wecom">企业微信机器人</option>
+                  <option value="feishu" data-i18n="settings.feishu">飞书机器人</option>
+                  <option value="dingtalk" data-i18n="settings.ding">钉钉机器人</option>
+                  <option value="wecom" data-i18n="settings.wecom">企业微信机器人</option>
                 </select>
               </label>
-              <label>最低推送金额（元）<input id="notifyMinAmount" type="number" step=".01" min="0" inputmode="decimal"></label>
+              <label><span data-i18n="settings.pushMin">最低推送金额（元）</span><input id="notifyMinAmount" type="number" step=".01" min="0" inputmode="decimal"></label>
               <label class="wide">SendKey / Token / Webhook<input id="notifyKey" type="password" autocomplete="new-password"></label>
             </div>
-            <label class="check"><input id="notifyDesktopToast" type="checkbox">新命中时显示 Windows 桌面通知</label>
-            <button type="button" data-action="test-notify" data-write>发送测试推送</button>
-            <p class="help">测试会使用已保存的通道发送一条通知。请先保存修改。</p>
-            <h3>AI 精筛</h3>
-            <label class="check"><input id="llmEnabled" type="checkbox">启用 OpenAI 兼容模型</label>
+            <label><span data-i18n="settings.alertLanguage">通知语言（所有设备共用）</span>
+              <select id="notifyLanguage">
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="en" lang="en">English</option>
+              </select>
+            </label>
+            <label class="check"><input id="notifyDesktopToast" type="checkbox"><span data-i18n="settings.toast">新命中时显示 Windows 桌面通知</span></label>
+            <button type="button" data-action="test-notify" data-write data-i18n="settings.test">发送测试推送</button>
+            <p class="help" data-i18n="settings.testHelp">测试会使用已保存的通道发送一条通知。请先保存修改。</p>
+            <h3 data-i18n="settings.ai">AI 精筛</h3>
+            <label class="check"><input id="llmEnabled" type="checkbox"><span data-i18n="settings.enableAI">启用 OpenAI 兼容模型</span></label>
             <div class="fields">
-              <label class="wide">API 地址<input id="llmBaseUrl" type="url" autocomplete="off" spellcheck="false"></label>
-              <label>模型名称<input id="llmModel" spellcheck="false"></label>
+              <label class="wide"><span data-i18n="settings.url">API 地址</span><input id="llmBaseUrl" type="url" autocomplete="off" spellcheck="false"></label>
+              <label><span data-i18n="settings.model">模型名称</span><input id="llmModel" spellcheck="false"></label>
               <label>API Key<input id="llmApiKey" type="password" autocomplete="new-password"></label>
             </div>
           </section>
           <section data-panel="wealth" hidden>
-            <h3>个人资产管理</h3>
-            <label class="check"><input id="wealthEnabled" type="checkbox">启用云端账本同步</label>
-            <label class="check"><input id="wealthAutoSync" type="checkbox">新增、变更或删除记录后自动同步</label>
+            <h3 data-i18n="settings.wealth">个人资产管理</h3>
+            <label class="check"><input id="wealthEnabled" type="checkbox"><span data-i18n="settings.enableSync">启用云端账本同步</span></label>
+            <label class="check"><input id="wealthAutoSync" type="checkbox"><span data-i18n="settings.autoSync">新增、变更或删除记录后自动同步</span></label>
             <div class="fields">
-              <label class="wide">部署地址<input id="wealthBaseUrl" type="url" autocomplete="off" spellcheck="false"></label>
-              <label>登录账号<input id="wealthUsername" type="password" autocomplete="new-password"></label>
-              <label>登录密码<input id="wealthPassword" type="password" autocomplete="new-password"></label>
+              <label class="wide"><span data-i18n="settings.host">部署地址</span><input id="wealthBaseUrl" type="url" autocomplete="off" spellcheck="false"></label>
+              <label><span data-i18n="settings.login">登录账号</span><input id="wealthUsername" type="password" autocomplete="new-password"></label>
+              <label><span data-i18n="settings.password">登录密码</span><input id="wealthPassword" type="password" autocomplete="new-password"></label>
             </div>
-            <p class="help">敏感字段留空会沿用原值。测试将使用当前填写的设置登录云端。</p>
+            <p class="help" data-i18n="settings.credentials">敏感字段留空会沿用原值。测试将使用当前填写的设置登录云端。</p>
             <div class="actions">
-              <button type="button" data-action="test-wealth" data-write>测试云端连接</button>
-              <button type="button" data-action="sync" data-write>补同步未同步记录</button>
+              <button type="button" data-action="test-wealth" data-write data-i18n="settings.testSync">测试云端连接</button>
+              <button type="button" data-action="sync" data-write data-i18n="settings.syncAll">补同步未同步记录</button>
             </div>
           </section>
         </fieldset>
         <p class="form-error" role="alert"></p>
       </div>
       <footer class="sheet-actions">
-        <button type="button" data-action="close">取消</button>
-        <button type="submit" class="primary" data-write>保存设置</button>
+        <button type="button" data-action="close" data-i18n="general.cancel">取消</button>
+        <button type="submit" class="primary" data-write data-i18n="settings.save">保存设置</button>
       </footer>
     </form>
   </template>

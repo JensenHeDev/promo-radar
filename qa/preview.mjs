@@ -78,7 +78,7 @@ await save('claims',blank?[]:[36,8.8,12,5,15,20,10,12,15,28].map((v,i)=>({
  record_date:day(i<4?0:-i),status:i===3?'pending':'sold',cost_yuan:0,face_value_yuan:v,actual_income_yuan:i===3?0:v,source_item_id:i===3?'demo-3':'',
 })))
 await new Promise(resolve=>reservation.close(resolve))
-const binary = fileURLToPath(new URL('../promo-radar.exe',import.meta.url))
+const binary = process.env.PROMO_RADAR_BIN || fileURLToPath(new URL('../promo-radar.exe',import.meta.url))
 const server = spawn(binary,['--dir',directory,'--addr',addr,'--lan-readonly'],{cwd:directory,windowsHide:true,stdio:'ignore'})
 // Only remove this invocation's newly created fixture after the executable releases it.
 const closed=new Promise(resolve=>server.once('close',resolve))

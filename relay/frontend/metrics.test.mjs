@@ -16,7 +16,8 @@ class FixedDate extends Date {
 // without loading the UI, a dashboard file, or a network client.
 function loadRadar() {
   try {
-    const script = readFileSync(new URL("../../static/radar.js", import.meta.url), "utf8");
+    const script = ["locale-zh-CN.js", "locale-en.js", "i18n.js", "radar.js"]
+      .map(name => readFileSync(new URL("../../static/" + name, import.meta.url), "utf8")).join("\n");
     return runInNewContext(script + "\n;({ cents, net, buildDashboard, dateRange, periodKeys, " +
       "summarize, filterClaims, progress, claimed, expiryInfo, filterItems })",
       { Date: FixedDate, URL }, { filename: "radar.js", timeout: 1000 });

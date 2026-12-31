@@ -1,11 +1,15 @@
 "use strict";
 
 // Calendar keys are civil dates on the server. UTC here is just for date arithmetic.
-const CATEGORIES = { bank: "银行立减", vx: "微信", cash_alipay: "支付宝与现金", other: "其他" };
-const SCOPES = { all: "全部线报", ...CATEGORIES, unheld_bank: "未持卡", filtered: "已过滤" };
-const CYCLES = { monthly: "每月", weekly: "每周", daily: "每日" };
-const TYPES = { instant_discount: "立减金", cashback: "返现红包 / 话费", coupon: "优惠券", resale: "买卖套利", other: "其他" };
-const STATUSES = { sold: "已兑现", pending: "待核销", expired: "已作废" };
+let CATEGORIES, SCOPES, CYCLES, TYPES, STATUSES;
+function refreshLabels() {
+  CATEGORIES = { bank: t("scope.bank"), vx: t("scope.wechat"), cash_alipay: t("scope.cash"), other: t("general.other") };
+  SCOPES = { all: t("scope.all"), ...CATEGORIES, unheld_bank: t("scope.unheld"), filtered: t("scope.filtered") };
+  CYCLES = { monthly: t("cycle.monthly"), weekly: t("cycle.weekly"), daily: t("cycle.daily") };
+  TYPES = { instant_discount: t("type.discount"), cashback: t("type.cashback"), coupon: t("type.coupon"), resale: t("type.resale"), other: t("general.other") };
+  STATUSES = { sold: t("status.sold"), pending: t("status.pending"), expired: t("status.expired") };
+}
+refreshLabels();
 const FILTERS = { scope: "all", q: "", bank: "", status: "", amount: "", expiry: "", order: "new" };
 const CLAIM_FILTERS = { bank: "", status: "", q: "" };
 const BATCH = 30;
@@ -26,8 +30,9 @@ function cents(val) {
   const [digits, exponent = 0] = String(Math.abs(value)).split("e");
   return Math.sign(value) * Math.round(Number(`${digits}e${Number(exponent) + 2}`));
 }
-const yuanFormat = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = n => `${n < 0 ? "−" : ""}¥${yuanFormat.format(Math.abs(numeric(n)))}`;
+const yuanFormats = Object.fromEntries(["zh-CN", "en"].map(lang =>
+  [lang, new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })]));
+const money = n => `${n < 0 ? "−" : ""}${locale === "en" ? "CN¥" : "¥"}${yuanFormats[locale].format(Math.abs(numeric(n)))}`;
 const cash = value => money(value / 100);
 const isoDate = date => date.toISOString().slice(0, 10);
 const offsetDate = (day, count) => isoDate(new Date(Date.parse(day) + count * 86400000));
@@ -78,19 +83,19 @@ function itemBanks(item) {
 }
 
 function itemSources(item) {
-  return unique([item.source_label || item.source, ...list(item.also_seen)]).join(" · ");
+  return unique([item.source_label || item.source, ...list(item.also_seen)]).map(explain).join(" · ");
 }
 
 function expiryInfo(item, today, now = Date.now()) {
   const date = String(item.expires_at || "");
   const time = Date.parse(date);
   const day = date.slice(0, 10);
-  if (!Number.isFinite(time) || !validDay(day)) return { time: Infinity, text: "截止时间未知", status: "unknown" };
+  if (!Number.isFinite(time) || !validDay(day)) return { time: Infinity, text: t("expiry.unknown"), status: "unknown" };
   const hour = date.slice(11, 16);
   const expired = time <= now;
   const soon = !expired && day <= offsetDate(today, 2);
-  const when = day === today ? "今天" : day === offsetDate(today, 1) ? "明天" : day.slice(5).replace("-", "/");
-  const text = expired ? "已过期" : `${when} ${hour} 截止`;
+  const when = day === today ? t("expiry.today") : day === offsetDate(today, 1) ? t("expiry.tomorrow") : day.slice(5).replace("-", "/");
+  const text = expired ? t("expiry.expired") : t("expiry.when", { day: when, time: hour });
   return { time, text, status: expired ? "expired" : soon ? "soon" : "later" };
 }
 
@@ -118,7 +123,7 @@ function buildDashboard(payload) {
     const banks = itemBanks(item);
     const amount = item.estimated_amount;
     const hasAmount = typeof amount === "number" || (typeof amount === "string" && amount.trim() !== "");
-    const haystack = searchText(item.title, item.body, item.suggested_path, itemSources(item), banks,
+    const haystack = searchText(item.title, item.body, item.suggested_path, item.source_label, item.source, list(item.also_seen), banks, banks.map(bank => EN[domainKeys.get(bank)]),
       item.detected_regions, item.detected_platforms, item.matched_cards, item.sub_tags,
       item.reasons, item.warnings, item.unheld_reason_tag);
     return {
@@ -182,11 +187,11 @@ function net(claim) {
 }
 
 function dateRange(today, range) {
-  if (range === "week") return { start: monday(today), end: today, label: "本周" };
-  if (range === "month" || range === today.slice(0, 7)) return { start: `${today.slice(0, 7)}-01`, end: today, label: "本月" };
-  if (range === "all") return { start: "", end: today, label: "累计" };
+  if (range === "week") return { range: "week", start: monday(today), end: today, label: t("revenue.week") };
+  if (range === "month" || range === today.slice(0, 7)) return { range: "month", start: `${today.slice(0, 7)}-01`, end: today, label: t("revenue.month") };
+  if (range === "all") return { range, start: "", end: today, label: t("revenue.all") };
   const [year, month] = range.split("-").map(Number);
-  return { start: `${range}-01`, end: isoDate(new Date(Date.UTC(year, month, 0))), label: range };
+  return { range, start: `${range}-01`, end: isoDate(new Date(Date.UTC(year, month, 0))), label: range };
 }
 
 function summarize(db, range) {

@@ -39,17 +39,33 @@ func fmtCompact(v float64) string {
 
 // FormatPromoMarkdown formats matched promo items into a unified push title & markdown body.
 func FormatPromoMarkdown(items []model.PromoItem) (string, string) {
+	return formatPromoMarkdown(items, "")
+}
+
+func formatPromoMarkdown(items []model.PromoItem, language string) (string, string) {
+	english := language == "en"
+	labels, other, mixed := catShortLabels, "其他", "混合"
+	heading, batch := "【本机自动推送】[%s] %s%s", "【本机自动推送】[%s·%d条] %s"
+	valueLine, pathLabel, sourceLabel := "   - 预估：%s | 匹配：%s", "   - 路径：", "   - 原帖："
+	unknown, generic, currency := "未知", "通用", "%s元"
+	if english {
+		labels = map[string]string{"bank": "Bank", "vx": "WeChat", "cash_alipay": "Alipay / cash", "other": "Other", "unheld_bank": "Card not held"}
+		other, mixed = "Other", "Mixed"
+		heading, batch = "Promo Radar [%s] %s%s", "Promo Radar [%s · %d deals] %s"
+		valueLine, pathLabel, sourceLabel = "   - Estimate: %s | Match: %s", "   - How to claim: ", "   - Original post: "
+		unknown, generic, currency = "Unknown", "General", "CNY %s"
+	}
 	cats := map[string]bool{}
 	var singleCat string
 	for _, it := range items {
-		lbl, ok := catShortLabels[it.Category]
+		lbl, ok := labels[it.Category]
 		if !ok {
-			lbl = "其他"
+			lbl = other
 		}
 		cats[lbl] = true
 		singleCat = lbl
 	}
-	catLabel := "混合"
+	catLabel := mixed
 	if len(cats) == 1 {
 		catLabel = singleCat
 	}
@@ -61,7 +77,7 @@ func FormatPromoMarkdown(items []model.PromoItem) (string, string) {
 		if it.EstimatedAmount != nil {
 			amtSuffix = fmt.Sprintf(" (¥%s)", fmtCompact(*it.EstimatedAmount))
 		}
-		title = fmt.Sprintf("【本机自动推送】[%s] %s%s", catLabel, truncRunes(it.Title, 34), amtSuffix)
+		title = fmt.Sprintf(heading, catLabel, truncRunes(it.Title, 34), amtSuffix)
 	} else {
 		var previews []string
 		limit := 2
@@ -72,7 +88,7 @@ func FormatPromoMarkdown(items []model.PromoItem) (string, string) {
 			previews = append(previews, strings.TrimSpace(truncRunes(items[i].Title, 16)))
 		}
 		preview := strings.Join(previews, " / ")
-		title = fmt.Sprintf("【本机自动推送】[%s·%d条] %s", catLabel, len(items), truncRunes(preview, 45))
+		title = fmt.Sprintf(batch, catLabel, len(items), truncRunes(preview, 45))
 	}
 
 	var lines []string
@@ -82,25 +98,25 @@ func FormatPromoMarkdown(items []model.PromoItem) (string, string) {
 	}
 	for i := 0; i < limit; i++ {
 		it := items[i]
-		amt := "未知"
+		amt := unknown
 		if it.EstimatedAmount != nil {
-			amt = fmtCompact(*it.EstimatedAmount) + "元"
+			amt = fmt.Sprintf(currency, fmtCompact(*it.EstimatedAmount))
 		}
 		cards := strings.Join(it.MatchedCards, " / ")
 		if cards == "" {
 			if len(it.DetectedPlatforms) > 0 {
 				cards = strings.Join(it.DetectedPlatforms, ", ")
 			} else {
-				cards = "通用"
+				cards = generic
 			}
 		}
 		lines = append(lines, fmt.Sprintf("%d. **%s**", i+1, it.Title))
-		lines = append(lines, fmt.Sprintf("   - 预估：%s | 匹配：%s", amt, cards))
+		lines = append(lines, fmt.Sprintf(valueLine, amt, cards))
 		if it.SuggestedPath != "" {
-			lines = append(lines, "   - 路径："+it.SuggestedPath)
+			lines = append(lines, pathLabel+it.SuggestedPath)
 		}
 		if it.URL != "" {
-			lines = append(lines, "   - 原帖："+it.URL)
+			lines = append(lines, sourceLabel+it.URL)
 		}
 	}
 	return title, strings.Join(lines, "\n")
@@ -320,7 +336,7 @@ func NotifyMatchedItems(cfg model.NotifyConfig, items []model.PromoItem) int {
 	if len(eligible) == 0 {
 		return 0
 	}
-	title, body := FormatPromoMarkdown(eligible)
+	title, body := formatPromoMarkdown(eligible, cfg.Language)
 	res := PushNotification(cfg, title, body)
 	if cfg.DesktopToast && cfg.Channel != "none" && cfg.Enabled && strings.TrimSpace(cfg.EndpointOrKey) != "" {
 		SendWindowsToast(title, body)

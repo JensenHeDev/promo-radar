@@ -71,39 +71,43 @@ function choice(actionName, value, label, active) {
 }
 function original(url) {
   const safe = httpURL(url);
-  return safe && h`<a class="button plain" href="${safe}" target="_blank" rel="noopener noreferrer">${icon("link")}原帖</a>`;
+  return safe && h`<a class="button plain" href="${safe}" target="_blank" rel="noopener noreferrer">${icon("link")}${t("deals.original")}</a>`;
 }
 function empty(title, note, actions = "") {
   return h`<section class="empty surface">${icon("radar")}<h3>${title}</h3><p>${note}</p>${actions}</section>`;
 }
 function more(count) {
-  return count > state.limit && action("more", `再显示 ${Math.min(BATCH, count - state.limit)} 条 · 余 ${count - state.limit} 条`, "plus", "", "load-more");
+  return count > state.limit && action("more", t("deals.more", { n: Math.min(BATCH, count - state.limit), left: count - state.limit }), "plus", "", "load-more");
 }
 function pageHeading(title, detail, buttons) {
   return h`<div class="page-head split"><div><h1>${title}</h1><span class="caption">${detail}</span></div><div class="actions">${buttons}</div></div>`;
 }
 
 function navigationMarkup() {
-  const links = [["feed", "radar", "线报"], ["ledger", "calendar", "周期打卡"], ["claims", "wallet", "收益台账"]];
+  const links = [["feed", "radar", t("nav.feed")], ["ledger", "calendar", t("nav.recurring")], ["claims", "wallet", t("nav.earnings")]];
   return h`${links.map(([key, glyph, title]) => h`<a href="#${key}" ${state.view === key && h`aria-current="page"`}>${icon(glyph)}${title}</a>`)}
-    <button type="button" data-action="profile" id="btnOpenManage">${icon("settings")}管理</button>`;
+    <button type="button" data-action="profile" id="btnOpenManage">${icon("settings")}${t("nav.settings")}</button>`;
 }
 
 function scanLabel(info) {
-  if (info.running) return info.stage ? `扫描中 · ${info.stage}` : "正在扫描";
-  if (info.owner === "windows_task") return "系统计划任务";
-  if (info.next_scan_at) return `${info.is_night_mode ? "夜间" : "下次"} ${info.next_scan_at}`;
-  if (info.last_scan_at) return `上次 ${String(info.last_scan_at).slice(11, 16) || info.last_scan_at}`;
-  return "尚未扫描";
+  if (info.running) return info.stage ? `${t("scan.busy")} · ${explain(info.stage)}` : t("scan.running");
+  if (info.owner === "windows_task") return t("scan.task");
+  if (info.next_scan_at) return `${info.is_night_mode ? t("scan.night") : t("scan.next")} ${info.next_scan_at}`;
+  if (info.last_scan_at) return `${t("scan.last")} ${String(info.last_scan_at).slice(11, 16) || info.last_scan_at}`;
+  return t("scan.never");
 }
 
-const FILTER_CHOICES = {
-  status: { "": "全部状态", matched: "已匹配", maybe: "需核实", unread: "未读", read: "已读", unclaimed: "未领", claimed: "已领" },
-  amount: { "": "不限金额", "1": "≥ ¥1", "5": "≥ ¥5", "10": "≥ ¥10", "20": "≥ ¥20", "50": "≥ ¥50", "100": "≥ ¥100" },
-  expiry: { "": "全部时效", soon: "今起三天内截止", valid: "未到期", expired: "已过期", unknown: "时间未知" },
-  order: { new: "最新优先", amount: "金额优先", expiry: "临期优先" },
-};
-const filterLabels = { bank: "银行或平台", status: "线报状态", amount: "可得金额", expiry: "截止时间", order: "排序方式" };
+let FILTER_CHOICES, filterLabels;
+function refreshFilterLabels() {
+  FILTER_CHOICES = {
+    status: { "": t("filters.allStatus"), matched: t("status.matched"), maybe: t("status.maybe"), unread: t("status.unread"), read: t("status.read"), unclaimed: t("status.unclaimed"), claimed: t("status.claimed") },
+    amount: { "": t("filters.anyAmount"), "1": "≥ ¥1", "5": "≥ ¥5", "10": "≥ ¥10", "20": "≥ ¥20", "50": "≥ ¥50", "100": "≥ ¥100" },
+    expiry: { "": t("filters.anyExpiry"), soon: t("filters.soon"), valid: t("filters.valid"), expired: t("expiry.expired"), unknown: t("filters.unknown") },
+    order: { new: t("filters.latest"), amount: t("filters.highest"), expiry: t("filters.earliest") },
+  };
+  filterLabels = { bank: t("general.bank"), status: t("filters.status"), amount: t("filters.amount"), expiry: t("filters.expiry"), order: t("filters.order") };
+}
+refreshFilterLabels();
 function filterCount() {
   return Object.keys(filterLabels).filter(k => state.filters[k] !== FILTERS[k]).length;
 }
@@ -114,14 +118,14 @@ function scopeChoices(scope, bank) {
     delete status.matched;
     delete status.maybe;
   }
-  return { bank: Object.fromEntries([["", "全部银行"], ...banks.map(b => [b, b])]), status };
+  return { bank: Object.fromEntries([["", t("filters.banks")], ...banks.map(b => [b, term(b)])]), status };
 }
 function filterControls(drawer = false) {
   const { filters } = state;
   const choices = { ...(drawer ? { scope: SCOPES } : {}), ...scopeChoices(filters.scope, filters.bank),
     amount: FILTER_CHOICES.amount, expiry: FILTER_CHOICES.expiry, order: FILTER_CHOICES.order };
   return Object.entries(choices).map(([key, values]) => h`<label>
-    <span class="${!drawer ? "sr-only" : ""}">${filterLabels[key] || "线报分类"}</span>
+    <span class="${!drawer ? "sr-only" : ""}">${filterLabels[key] || t("filters.category")}</span>
     <select name="${key}" data-filter="${key}" class="${filters[key] !== FILTERS[key] ? "selected" : ""}">
       ${selectOptions(values, filters[key])}
     </select></label>`);
@@ -136,20 +140,20 @@ function feedPage() {
   const { db, filters } = state;
   const scopes = Object.entries(SCOPES).map(([key, label]) => choice("scope", key,
     h`${label}<span class="tab-count">${db.counts[key]}</span>`, filters.scope === key));
-  const extras = filters.scope === "unheld_bank" && db.unheld.length ? h`<div class="bank-chips rail" aria-label="办卡参考">
-    ${db.unheld.map(b => choice("bank", b.bank, `${b.bank} ${b.count} 条 · 约 ${money(b.total_amount)}`, filters.bank === b.bank))}</div>` : "";
+  const extras = filters.scope === "unheld_bank" && db.unheld.length ? h`<div class="bank-chips rail" aria-label="${t("filters.reference")}">
+    ${db.unheld.map(b => choice("bank", b.bank, t("deals.bankCount", { bank: term(b.bank), count: b.count, amount: money(b.total_amount) }), filters.bank === b.bank))}</div>` : "";
   return h`<div class="workspace">
     <section class="stream">
-      ${pageHeading("优惠线报", h`<span id="feedCount" aria-live="polite"></span>`, [
-        action("import", "导入", "import", "", "", true), action("enrich-all", "补全缺图", "image", "", "desktop-only", true),
+      ${pageHeading(t("deals.title"), h`<span id="feedCount" aria-live="polite"></span>`, [
+        action("import", t("deals.import"), "import", "", "", true), action("enrich-all", t("deals.images"), "image", "", "desktop-only", true),
       ])}
       <div class="toolbar surface">
-        <div class="scope rail" role="group" aria-label="线报分类">${scopes}</div>
+        <div class="scope rail" role="group" aria-label="${t("filters.category")}">${scopes}</div>
         <div class="filters">
-          ${searchField("searchInput", "搜索标题、地区、领取路径", filters.q)}
+          ${searchField("searchInput", t("filters.search"), filters.q)}
           <div class="desktop-filters">${filterControls()}</div>
-          ${action("filters", `筛选${filterCount() ? ` · ${filterCount()}` : ""}`, "filter", "", "mobile-filter")}
-          ${filterCount() > 0 && iconButton("reset", "重置筛选", "close", "")}
+          ${action("filters", `${t("filters.short")}${filterCount() ? ` · ${filterCount()}` : ""}`, "filter", "", "mobile-filter")}
+          ${filterCount() > 0 && iconButton("reset", t("filters.reset"), "close", "")}
         </div>
         ${extras}
       </div>
@@ -161,68 +165,68 @@ function feedPage() {
 
 function feedResults(items) {
   if (!items.length) {
-    if (state.filters.q || filterCount()) return empty("没有符合条件的线报", "可尝试其他关键词或扩大筛选范围。", action("reset", "清除筛选", "sync"));
-    return empty("这里暂无线报", state.db.readOnly ? "收到新线报后，这里会自动更新。" : "扫描最新活动，或导入复制的线报文字。",
-      !state.db.readOnly && action("scan", "立即扫描", "scan", "all", "primary", true));
+    if (state.filters.q || filterCount()) return empty(t("deals.noMatches"), t("deals.try"), action("reset", t("filters.clear"), "sync"));
+    return empty(t("deals.empty"), state.db.readOnly ? t("deals.wait") : t("deals.start"),
+      !state.db.readOnly && action("scan", t("scan.now"), "scan", "all", "primary", true));
   }
   return h`${items.slice(0, state.limit).map(item => promoCard(item))}${more(items.length)}`;
 }
 
 function verdict(item) {
-  if (item.scope === "filtered") return h`<span class="tag muted">已过滤</span>`;
-  if (item.scope === "unheld_bank") return h`<span class="tag amber">${item.unheld_reason_tag || "未持卡"}</span>`;
-  return item.verdict === "matched" ? h`<span class="tag mint">${icon("check")}已匹配</span>` : h`<span class="tag amber">需核实</span>`;
+  if (item.scope === "filtered") return h`<span class="tag muted">${t("scope.filtered")}</span>`;
+  if (item.scope === "unheld_bank") return h`<span class="tag amber">${term(item.unheld_reason_tag) || t("scope.unheld")}</span>`;
+  return item.verdict === "matched" ? h`<span class="tag mint">${icon("check")}${t("status.matched")}</span>` : h`<span class="tag amber">${t("status.maybe")}</span>`;
 }
 function expires(item) {
   const { text, status } = item.expiry;
   return h`<span class="expiry ${status}">${icon("clock")}${text}</span>`;
 }
 function valueText(item) {
-  return item.estimated_amount == null ? h`<span class="unknown">金额待核实</span>` : h`<strong class="num amount">${money(item.estimated_amount)}</strong>`;
+  return item.estimated_amount == null ? h`<span class="unknown">${t("deals.amount")}</span>` : h`<strong class="num amount">${money(item.estimated_amount)}</strong>`;
 }
 function cardMeta(item) {
   const cards = list(item.matched_cards);
   const regions = list(item.detected_regions);
-  return unique([...(cards.length ? cards : [...item.banks, ...regions]), ...list(item.sub_tags)]).join(" · ");
+  return unique([...(cards.length ? cards : [...item.banks, ...regions]), ...list(item.sub_tags)]).map(term).join(" · ");
 }
 function claimTag(item) {
   const claim = state.db.claimsByItem.get(item.id);
   if (!claim) return "";
-  if (claim.status === "pending") return h`<span class="tag amber">待核销 ${money(claim.face_value_yuan)}</span>`;
-  if (claim.status === "expired") return h`<span class="tag muted">已作废</span>`;
-  return h`<span class="tag mint">已领 ${cash(net(claim))}</span>`;
+  if (claim.status === "pending") return h`<span class="tag amber">${t("status.pending")} ${money(claim.face_value_yuan)}</span>`;
+  if (claim.status === "expired") return h`<span class="tag muted">${t("status.expired")}</span>`;
+  return h`<span class="tag mint">${t("status.claimed")} ${cash(net(claim))}</span>`;
 }
 function images(item, detail = false) {
   if (!item.images.length) return "";
   return h`<div class="${detail ? "gallery" : "thumb"}">${item.images.slice(0, detail ? item.images.length : 1).map((url, index) =>
-    h`<button type="button" data-action="photo" data-value="${item.id}" data-index="${index}" aria-label="放大第 ${index + 1} 张图">
-      ${icon("image")}<img src="${url}" alt="活动附图 ${index + 1}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-      ${!detail && item.images.length > 1 && h`<span>${item.images.length} 张</span>`}
+    h`<button type="button" data-action="photo" data-value="${item.id}" data-index="${index}" aria-label="${t("deals.zoom", { n: index + 1 })}">
+      ${icon("image")}<img src="${url}" alt="${t("deals.image", { n: index + 1 })}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+      ${!detail && item.images.length > 1 && h`<span>${t("deals.pictures", { count: item.images.length })}</span>`}
     </button>`)}</div>`;
 }
 function pathLine(path, id, kind = "promo") {
-  return path && h`<div class="path-line">${icon("pin")}<span>${path}</span>${action(`copy-${kind}`, "复制路径", "copy", id, "plain")}</div>`;
+  return path && h`<div class="path-line">${icon("pin")}<span>${path}</span>${action(`copy-${kind}`, t("deals.copy"), "copy", id, "plain")}</div>`;
 }
 function logClaimAction(item) {
   if (item.scope === "filtered") return "";
-  return action("claim-item", state.db.claimsByItem.has(item.id) ? "再记一笔" : "记一笔", "plus", item.id, "soft", true);
+  return action("claim-item", state.db.claimsByItem.has(item.id) ? t("deals.another") : t("claim.log"), "plus", item.id, "soft", true);
 }
 function promoCard(item) {
   const dim = item.read || state.db.claimsByItem.has(item.id) || item.expiry.status === "expired";
   const warnings = list(item.warnings);
-  const reason = warnings[0] || list(item.reasons)[0] || "";
+  const reason = explain(warnings[0] || list(item.reasons)[0] || "");
   const source = itemSources(item);
   const time = item.published_at || item.fetched_at || "";
   return h`<article class="promo surface ${dim ? "seen" : ""}" data-row="${item.id}">
     <div class="offer-top">
       <div class="tags">${verdict(item)}${claimTag(item)}${expires(item)}
-        ${item.read && h`<span class="caption">已读</span>`}
+        ${item.read && h`<span class="caption">${t("status.read")}</span>`}
       </div>
       ${valueText(item)}
     </div>
     <div class="offer-body">
       <div>
-        <h2><button type="button" class="item-title" data-action="detail" data-value="${item.id}">${item.title || "未命名线报"}</button></h2>
+        <h2><button type="button" class="item-title" data-action="detail" data-value="${item.id}">${item.title || t("deals.untitled")}</button></h2>
         ${cardMeta(item) && h`<p class="card-meta">${icon("card")}<span>${cardMeta(item)}</span></p>`}
         ${reason && h`<p class="reason ${warnings.length ? "warn" : ""}">${reason}</p>`}
       </div>
@@ -232,8 +236,8 @@ function promoCard(item) {
     <div class="split card-foot">
       <span class="origin">${source}${source && time ? " · " : ""}${String(time).replace("T", " ").slice(0, 16)}</span>
       <div class="actions">
-        ${iconButton("read", item.read ? "标为未读" : "标为已读", item.read ? "mail" : "check", item.id, true)}
-        ${action("detail", "详情", "", item.id, "plain")}
+        ${iconButton("read", item.read ? t("deals.unread") : t("deals.read"), item.read ? "mail" : "check", item.id, true)}
+        ${action("detail", t("deals.details"), "", item.id, "plain")}
         ${logClaimAction(item)}
       </div>
     </div>
@@ -241,73 +245,73 @@ function promoCard(item) {
 }
 
 function promoDetail(item) {
-  const reasons = list(item.reasons);
-  const warns = list(item.warnings);
+  const reasons = list(item.reasons).map(explain);
+  const warns = list(item.warnings).map(explain);
   const groups = [
-    ["来源", itemSources(item)], ["发布时间", item.published_at], ["采集时间", item.fetched_at],
-    ["银行 / 平台", unique([...item.banks, ...list(item.detected_platforms)]).join("、")],
-    ["适用地区", list(item.detected_regions).join("、")], ["匹配卡种", list(item.matched_cards).join("、")],
-    ["截止时间", item.expires_at ? String(item.expires_at).replace("T", " ") : ""],
-    [item.scope === "filtered" ? "过滤依据" : "判断依据", reasons.join("；")],
-    ["需要核实", warns.join("；")],
+    [t("deals.source"), itemSources(item)], [t("deals.published"), item.published_at], [t("deals.fetched"), item.fetched_at],
+    [t("deals.platform"), joinList(unique([...item.banks, ...list(item.detected_platforms)]))],
+    [t("deals.region"), joinList(list(item.detected_regions))], [t("deals.cards"), joinList(list(item.matched_cards))],
+    [t("filters.expiry"), item.expires_at ? String(item.expires_at).replace("T", " ") : ""],
+    [item.scope === "filtered" ? t("deals.exclusion") : t("deals.reason"), reasons.join(locale === "en" ? ". " : "；")],
+    [t("deals.review"), warns.join(locale === "en" ? " " : "；"), "warn"],
   ];
   return h`<div class="sheet-scroll detail">
     <div class="offer-top"><div class="tags">${verdict(item)}${claimTag(item)}${expires(item)}</div>${valueText(item)}</div>
-    <h2>${item.title || "未命名线报"}</h2>
+    <h2>${item.title || t("deals.untitled")}</h2>
     ${pathLine(item.suggested_path, item.id)}
-    <dl>${groups.filter(([, v]) => v).map(([k, v]) => h`<dt>${k}</dt><dd class="${k === "需要核实" ? "warn" : ""}">${v}</dd>`)}</dl>
-    ${item.body && item.body !== item.title && h`<h3>活动原文</h3><p class="prose">${item.body}</p>`}
+    <dl>${groups.filter(([, v]) => v).map(([k, v, style]) => h`<dt>${k}</dt><dd class="${style || ""}">${v}</dd>`)}</dl>
+    ${item.body && item.body !== item.title && h`<h3>${t("deals.text")}</h3><p class="prose">${item.body}</p>`}
     ${images(item, true)}
     <div class="actions">
       ${original(item.url)}
-      ${item.url && action("enrich", "补抓详情与图片", "image", item.id, "", true)}
-      ${item.scope !== "filtered" && (item.promoted_to_recurring ? h`<span class="tag mint">已加入打卡</span>` :
-        action("promote", "加入周期打卡", "pin", item.id, "", true))}
+      ${item.url && action("enrich", t("deals.fetch"), "image", item.id, "", true)}
+      ${item.scope !== "filtered" && (item.promoted_to_recurring ? h`<span class="tag mint">${t("deals.promoted")}</span>` :
+        action("promote", t("deals.promote"), "pin", item.id, "", true))}
     </div>
   </div>
-  <footer class="sheet-actions">${action("delete-item", "删除", "trash", item.id, "danger plain", true)}
-    ${action("read", item.read ? "标为未读" : "标为已读", "mail", item.id, "", true)}${logClaimAction(item)}</footer>`;
+  <footer class="sheet-actions">${action("delete-item", t("general.delete"), "trash", item.id, "danger plain", true)}
+    ${action("read", item.read ? t("deals.unread") : t("deals.read"), "mail", item.id, "", true)}${logClaimAction(item)}</footer>`;
 }
 
 function rangeToggle(range) {
-  return h`<div class="switches range" role="group" aria-label="收益周期">
-    ${choice("range", "week", "本周", range === "week")}${choice("range", "month", "本月", range === "month")}</div>`;
+  return h`<div class="switches range" role="group" aria-label="${t("revenue.period")}">
+    ${choice("range", "week", t("revenue.week"), range === "week")}${choice("range", "month", t("revenue.month"), range === "month")}</div>`;
 }
 
 function revenueCard(summary) {
-  const range = summary.label === "本周" ? "week" : "month";
+  const range = summary.range;
   return h`<section class="revenue">
-    <div class="split"><h2>${summary.label}净收益</h2>${rangeToggle(range)}</div>
+    <div class="split"><h2>${t("revenue.heading", { period: summary.label })}</h2>${rangeToggle(range)}</div>
     <strong class="num balance">${cash(summary.realized)}</strong>
     <div class="revenue-facts">
-      <div><span>待核销面值</span><b class="num">${cash(summary.pending)}</b></div>
-      <div><span>领取记录</span><b class="num">${summary.claims.length} 笔</b></div>
+      <div><span>${t("revenue.pending")}</span><b class="num">${cash(summary.pending)}</b></div>
+      <div><span>${t("revenue.records")}</span><b class="num">${t("revenue.count", { count: summary.claims.length })}</b></div>
     </div>
-    <a class="summary-link" href="#claims">查看收益台账${icon("arrow")}</a>
+    <a class="summary-link" href="#claims">${t("revenue.open")}${icon("arrow")}</a>
   </section>`;
 }
 
 function progressCard(data, compact = false) {
   const { done, count, earned, pending, remaining } = data;
   return h`<section class="surface side-block">
-    <div class="split"><h2>本期待领</h2><span class="num"><b>${done}</b> / ${count} 已打卡</span></div>
-    <progress aria-label="本期打卡进度" max="${count || 1}" value="${done}"></progress>
-    <div class="split caption"><span>已打卡估值 ${cash(earned)}</span><span>待领 ${cash(remaining)}</span></div>
+    <div class="split"><h2>${t("recurring.thisPeriod")}</h2><span class="num"><b>${done}</b> / ${count} ${t("recurring.done")}</span></div>
+    <progress aria-label="${t("recurring.progress")}" max="${count || 1}" value="${done}"></progress>
+    <div class="split caption"><span>${t("recurring.estimate")} ${cash(earned)}</span><span>${t("recurring.remaining")} ${cash(remaining)}</span></div>
     ${compact ? h`<div class="todo-list">${pending.slice(0, 4).map(b => h`<a href="#ledger">
-        <span class="period">${labelFor(CYCLES, b.cycle, "每月")}</span><span>${b.title}</span><b class="num">${money(b.estimated_value)}</b></a>`)}</div>
-      <a class="summary-link" href="#ledger">${!count ? (state.db.readOnly ? "查看周期活动" : "添加周期活动") : !pending.length ? "本期已全部打卡" : `查看 ${pending.length} 个待领活动`}${icon("right")}</a>` :
-      h`<p class="help">按每日、每周和每月分别计算本期进度。打卡估值单列，实际收益以记账为准。</p>`}
+        <span class="period">${labelFor(CYCLES, b.cycle, t("cycle.monthly"))}</span><span>${b.title}</span><b class="num">${money(b.estimated_value)}</b></a>`)}</div>
+      <a class="summary-link" href="#ledger">${!count ? (state.db.readOnly ? t("recurring.view") : t("recurring.add")) : !pending.length ? t("recurring.completed") : t("recurring.pending", { count: pending.length })}${icon("right")}</a>` :
+      h`<p class="help">${t("recurring.help")}</p>`}
   </section>`;
 }
 function scanSummary() {
   const scan = state.scan;
   return h`<section class="surface side-block scanner">
-    <div class="split"><h2>扫描状态</h2>${iconButton("scan-settings", "扫描设置", "settings", "")}</div>
-    <dl><dt>上次扫描</dt><dd>${scan.last_scan_at || "暂无记录"}</dd>
-    <dt>下次扫描</dt><dd>${scan.owner === "windows_task" ? "由系统安排" : scan.next_scan_at || "手动扫描"}</dd>
-    ${scan.last_scan_at && h`<dt>最近一次</dt><dd>抓取 ${scan.fetched_threads || 0} · 新增 ${scan.new_count || 0}</dd>`}</dl>
-    ${list(scan.errors).length > 0 && action("scan-settings", `${scan.errors.length} 个来源异常`, "info", "", "danger plain")}
-    <div class="actions">${action("refresh", "刷新数据", "sync", "", "plain")}${action("keys", "快捷键", "", "", "plain")}</div>
+    <div class="split"><h2>${t("scan.status")}</h2>${iconButton("scan-settings", t("scan.settings"), "settings", "")}</div>
+    <dl><dt>${t("scan.previous")}</dt><dd>${scan.last_scan_at || t("scan.empty")}</dd>
+    <dt>${t("scan.upcoming")}</dt><dd>${scan.owner === "windows_task" ? t("scan.system") : scan.next_scan_at || t("scan.manual")}</dd>
+    ${scan.last_scan_at && h`<dt>${t("scan.latest")}</dt><dd>${t("scan.stats", { total: scan.fetched_threads || 0, added: scan.new_count || 0 })}</dd>`}</dl>
+    ${list(scan.errors).length > 0 && action("scan-settings", t("scan.issues", { count: scan.errors.length }), "info", "", "danger plain")}
+    <div class="actions">${action("refresh", t("general.refresh"), "sync", "", "plain")}${action("keys", t("keys.title"), "", "", "plain")}</div>
   </section>`;
 }
 function summaryAside() {
@@ -319,17 +323,17 @@ function ledgerPage() {
   const { db, cycle, todoOnly } = state;
   const todo = b => (!b.status || b.status === "active") && !claimed(b);
   const entries = db.recurring.filter(b => (!cycle || (b.cycle || "monthly") === cycle) && (!todoOnly || todo(b)));
-  const controls = Object.entries({ "": "全部周期", ...CYCLES }).map(([key, label]) => choice("cycle", key, label, key === cycle));
+  const controls = Object.entries({ "": t("recurring.all"), ...CYCLES }).map(([key, label]) => choice("cycle", key, label, key === cycle));
   return h`<section class="ledger">
-    ${pageHeading("周期打卡", `${db.today} · 周一开始新的一周`, [
-      h`<a class="button" href="/api/recurring/export.ics" download>${icon("import")}导出日历</a>`,
-      action("add-benefit", "新增活动", "plus", "", "primary", true),
+    ${pageHeading(t("nav.recurring"), `${db.today} · ${t("recurring.week")}`, [
+      h`<a class="button" href="/api/recurring/export.ics${locale === "en" ? "?lang=en" : ""}" download>${icon("import")}${t("recurring.export")}</a>`,
+      action("add-benefit", t("recurring.new"), "plus", "", "primary", true),
     ])}
     ${progressCard(progress(db))}
     <div class="split ledger-controls"><div class="switches rail">${controls}</div>
-      ${choice("todo-only", "", "只看待领", todoOnly)}</div>
+      ${choice("todo-only", "", t("recurring.todo"), todoOnly)}</div>
     ${entries.length ? h`<div class="benefits">${entries.slice(0, state.limit).map(benefitCard)}</div>${more(entries.length)}` :
-      empty(todoOnly ? "没有待领活动" : "暂无该周期的活动", db.readOnly ? "可切换周期或查看最新线报。" : "可以从线报详情加入周期打卡。", h`<a class="button" href="#feed">查看线报</a>`)}
+      empty(todoOnly ? t("recurring.none") : t("recurring.empty"), db.readOnly ? t("recurring.switch") : t("recurring.hint"), h`<a class="button" href="#feed">${t("recurring.browse")}</a>`)}
   </section>`;
 }
 function benefitCard(b) {
@@ -337,22 +341,22 @@ function benefitCard(b) {
   const active = !b.status || b.status === "active";
   return h`<article class="surface benefit ${done || !active ? "seen" : ""}" data-row="${b.id}">
     <div class="offer-top">
-      <div class="tags"><span class="tag ${done ? "mint" : "muted"}">${labelFor(CYCLES, b.cycle, "每月")} · ${!active ? "已停用" : done ? "已领取" : "待领取"}</span>
-      <span class="caption">${b.refresh_day}</span></div>
+      <div class="tags"><span class="tag ${done ? "mint" : "muted"}">${labelFor(CYCLES, b.cycle, t("cycle.monthly"))} · ${!active ? t("recurring.inactive") : done ? t("recurring.claimed") : t("recurring.due")}</span>
+      <span class="caption">${scheduleText(b.refresh_day)}</span></div>
       <strong class="num amount">${money(b.estimated_value)}</strong>
     </div>
     <h2>${b.title}</h2>
-    <p class="card-meta">${icon("card")}${unique([b.bank_or_platform, b.region, b.required_tier]).join(" · ")}</p>
+    <p class="card-meta">${icon("card")}${unique([b.bank_or_platform, b.region, b.required_tier]).map(term).join(" · ")}</p>
     ${pathLine(b.claim_path, b.id, "benefit")}
     ${b.threshold_desc && h`<p class="warn">${b.threshold_desc}</p>`}
     ${b.notes && h`<p class="prose">${b.notes}</p>`}
     <div class="benefit-tail">
-      <div class="split caption"><span>上次核实 ${b.last_verified || "未知"}</span>${original(b.source_url)}</div>
+      <div class="split caption"><span>${t("recurring.verified")} ${b.last_verified || t("general.unknown")}</span>${original(b.source_url)}</div>
       <div class="actions">
-        ${active && action("toggle", done ? "撤销打卡" : "本期打卡", "check", b.id, done ? "" : "primary", true)}
-        ${action("claim-benefit", "记一笔", "plus", b.id, "", true)}
-        ${iconButton("edit-benefit", "编辑活动", "edit", b.id, true)}
-        ${iconButton("delete-benefit", "删除活动", "trash", b.id, true)}
+        ${active && action("toggle", done ? t("recurring.undo") : t("recurring.claim"), "check", b.id, done ? "" : "primary", true)}
+        ${action("claim-benefit", t("claim.log"), "plus", b.id, "", true)}
+        ${iconButton("edit-benefit", t("recurring.edit"), "edit", b.id, true)}
+        ${iconButton("delete-benefit", t("recurring.delete"), "trash", b.id, true)}
       </div>
     </div>
   </article>`;
@@ -367,30 +371,30 @@ function claimsPage() {
   const monthsDict = Object.fromEntries(months.map(m => [m, m]));
   const unsynced = db.claims.filter(c => c.wealth_sync_status !== "synced").length;
   const stats = [
-    [`${summary.label}净收益`, cash(summary.realized)], ["待核销面值", cash(summary.pending)],
-    ["领取记录", `${summary.claims.length} 笔`],
-    range === "all" ? ["待核销笔数", `${total.pendingCount} 笔`] : ["累计净收益", cash(total.realized)],
+    [t("revenue.heading", { period: summary.label }), cash(summary.realized)], [t("revenue.pending"), cash(summary.pending)],
+    [t("revenue.records"), t("revenue.count", { count: summary.claims.length })],
+    range === "all" ? [t("revenue.pendingCount"), t("revenue.count", { count: total.pendingCount })] : [t("revenue.total"), cash(total.realized)],
   ];
   return h`<section class="claims">
-    ${pageHeading("收益台账", summary.start ? `${summary.start} 至 ${summary.end}` : `全部记录 · 截至 ${summary.end}`, [
-      action("sync", `补同步${unsynced ? ` · ${unsynced}` : ""}`, "sync", "", "", true),
-      action("add-claim", "记一笔", "plus", "", "primary", true),
+    ${pageHeading(t("nav.earnings"), summary.start ? t("revenue.dates", summary) : t("revenue.until", summary), [
+      action("sync", `${t("sync.action")}${unsynced ? ` · ${unsynced}` : ""}`, "sync", "", "", true),
+      action("add-claim", t("claim.log"), "plus", "", "primary", true),
     ])}
     <div class="period-select">${rangeToggle(range)}
-      <select id="claimsMonthSelect" aria-label="历史月份">
-        ${selectOptions({ "": "历史月份", ...monthsDict, all: "全部月份" }, ["week", "month"].includes(range) ? "" : range)}
+      <select id="claimsMonthSelect" aria-label="${t("revenue.history")}">
+        ${selectOptions({ "": t("revenue.history"), ...monthsDict, all: t("revenue.months") }, ["week", "month"].includes(range) ? "" : range)}
       </select>
     </div>
     <div class="stat-grid surface">${stats.map(([title, value]) => h`<div><span>${title}</span><strong class="num">${value}</strong></div>`)}</div>
-    <p class="help">按领取日期统计。净收益扣除已兑现和作废记录的成本，待核销面值与打卡估值单列。</p>
+    <p class="help">${t("revenue.help")}</p>
     <div class="workspace">
       <section class="stream">
-        <div class="split"><h2>领取明细 <span class="caption" id="claimsCount" aria-live="polite"></span></h2>
-        ${claimFilters.bank && action("claim-bank", claimFilters.bank, "close", claimFilters.bank, "soft")}</div>
+        <div class="split"><h2>${t("revenue.list")} <span class="caption" id="claimsCount" aria-live="polite"></span></h2>
+        ${claimFilters.bank && action("claim-bank", term(claimFilters.bank), "close", claimFilters.bank, "soft")}</div>
         <div class="claim-filters">
-          <div class="switches rail">${Object.entries({ "": "全部", ...STATUSES }).map(([key, label]) =>
+          <div class="switches rail">${Object.entries({ "": t("general.all"), ...STATUSES }).map(([key, label]) =>
             choice("claim-status", key, label, key === claimFilters.status))}</div>
-          ${searchField("claimsSearchInput", "搜索活动、银行、备注", claimFilters.q)}
+          ${searchField("claimsSearchInput", t("revenue.search"), claimFilters.q)}
         </div>
         <div id="claimsList" class="stack"></div>
       </section>
@@ -402,38 +406,38 @@ function breakdown(summary) {
   const max = summary.banks.reduce((peak, b) => Math.max(peak, Math.abs(b.realized)), 1);
   const active = state.claimFilters.bank;
   return h`<section class="surface side-block breakdown">
-    <div class="split"><h2>银行与平台分布</h2><span class="caption">净收益</span></div>
-    ${!summary.banks.length && h`<p class="help">本期暂无领取记录。</p>`}
+    <div class="split"><h2>${t("revenue.breakdown")}</h2><span class="caption">${t("revenue.net")}</span></div>
+    ${!summary.banks.length && h`<p class="help">${t("revenue.none")}</p>`}
     ${summary.banks.map(b => choice("claim-bank", b.bank, h`
-      <span class="split"><b>${b.bank}</b><b class="num">${cash(b.realized)}</b></span>
-      <progress class="${b.realized < 0 ? "loss" : ""}" value="${Math.abs(b.realized)}" max="${max}" aria-label="${b.bank}净收益绝对值"></progress>
-      <span class="caption">${b.count} 笔 · 待核销 ${cash(b.pending)}</span>`, active === b.bank))}
+      <span class="split"><b>${term(b.bank)}</b><b class="num">${cash(b.realized)}</b></span>
+      <progress class="${b.realized < 0 ? "loss" : ""}" value="${Math.abs(b.realized)}" max="${max}" aria-label="${t("revenue.absolute", { bank: term(b.bank) })}"></progress>
+      <span class="caption">${t("revenue.balance", { count: b.count, amount: cash(b.pending) })}</span>`, active === b.bank))}
   </section>`;
 }
 function claimResults(claims) {
   if (!claims.length && !Object.values(state.claimFilters).some(Boolean)) {
-    return empty("本期暂无领取记录", "可切换月份查看其他记录。",
-      !state.db.readOnly && action("add-claim", "记一笔", "plus", "", "primary", true));
+    return empty(t("revenue.empty"), t("revenue.try"),
+      !state.db.readOnly && action("add-claim", t("claim.log"), "plus", "", "primary", true));
   }
-  if (!claims.length) return empty("没有符合条件的记录", "更换月份或清除筛选后重试。", action("reset-claims", "清除筛选", "sync"));
+  if (!claims.length) return empty(t("revenue.noMatches"), t("revenue.clear"), action("reset-claims", t("filters.clear"), "sync"));
   return h`${claims.slice(0, state.limit).map(c => {
     const pending = c.status === "pending";
-    const sync = labelFor({ synced: "已同步", failed: "同步失败" }, c.wealth_sync_status, "未同步");
+    const sync = labelFor({ synced: t("sync.synced"), failed: t("sync.failed") }, c.wealth_sync_status, t("sync.missing"));
     return h`<article class="surface claim" data-row="${c.id}">
       <div class="offer-top">
-        <div class="tags"><span class="tag ${pending ? "amber" : c.status === "expired" ? "muted" : "mint"}">${labelFor(STATUSES, c.status, "已兑现")}</span>
-          <span class="caption">${c.record_date} · ${c.bank_or_platform || "通用"}</span></div>
-        <strong class="num ${pending ? "warn" : net(c) < 0 ? "negative" : "amount"}">${pending ? `面值 ${money(c.face_value_yuan)}` : cash(net(c))}</strong>
+        <div class="tags"><span class="tag ${pending ? "amber" : c.status === "expired" ? "muted" : "mint"}">${labelFor(STATUSES, c.status, t("status.sold"))}</span>
+          <span class="caption">${c.record_date} · ${term(c.bank_or_platform) || t("general.generic")}</span></div>
+        <strong class="num ${pending ? "warn" : net(c) < 0 ? "negative" : "amount"}">${pending ? `${t("claim.face")} ${money(c.face_value_yuan)}` : cash(net(c))}</strong>
       </div>
       <h3>${c.title}</h3>
-      <p class="reason">${labelFor(TYPES, c.wool_type, "其他")} · 成本 ${money(c.cost_yuan)} · 面值 ${money(c.face_value_yuan)}
-        ${!pending && c.status !== "expired" && ` · 实收 ${money(c.actual_income_yuan)}`}</p>
+      <p class="reason">${labelFor(TYPES, c.wool_type, t("general.other"))} · ${t("claim.cost")} ${money(c.cost_yuan)} · ${t("claim.face")} ${money(c.face_value_yuan)}
+        ${!pending && c.status !== "expired" && ` · ${t("claim.actual")} ${money(c.actual_income_yuan)}`}</p>
       ${c.note && h`<p class="prose">${c.note}</p>`}
       <div class="split card-foot"><span class="caption ${c.wealth_sync_status === "failed" ? "warn" : ""}">${sync}</span>
         <div class="actions">${original(c.source_url)}
-          ${pending && action("settle", "核销", "check", c.id, "soft", true)}
-          ${action("edit-claim", "编辑", "edit", c.id, "plain", true)}
-          ${iconButton("delete-claim", "删除记录", "trash", c.id, true)}
+          ${pending && action("settle", t("claim.redeem"), "check", c.id, "soft", true)}
+          ${action("edit-claim", t("general.edit"), "edit", c.id, "plain", true)}
+          ${iconButton("delete-claim", t("claim.delete"), "trash", c.id, true)}
         </div>
       </div>
     </article>`;

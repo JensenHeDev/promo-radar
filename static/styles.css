@@ -694,3 +694,35 @@ dialog #toast { bottom: calc(13vh + 20px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Keep the browser preference outside the shared, potentially read-only profile. */
+.language-row {
+  display: grid; grid-template-columns: 1fr minmax(145px, auto); gap: 4px 16px;
+  align-items: center; margin-bottom: 18px;
+}
+.language-row .help { grid-column: 1 / -1; margin: 0; }
+.language-row select { min-height: 44px; }
+#manageSubTabs { flex-wrap: wrap; }
+#notifyLanguage { margin-bottom: 12px; }
+:lang(en) .brand small { display: none; }
+html:lang(en) .brand span { letter-spacing: 0; }
+html:lang(en) .mast-actions, html:lang(en) .scan-status { min-width: 0; }
+html:lang(en) .sheet-actions, html:lang(en) .switches:not(.rail) { flex-wrap: wrap; }
+html:lang(en) .sheet-actions { gap: 6px; }
+html:lang(en) .bank-row { align-items: end; }
+@media (min-width: 781px) and (max-width: 1150px) {
+  html:lang(en) .scan-status span { display: none; }
+  html:lang(en) .mast-inner { gap: 8px; }
+  html:lang(en) nav a, html:lang(en) nav button { gap: 4px; padding-inline: 6px; }
+}
+@media (min-width: 781px) and (max-width: 950px) {
+  html:lang(en) nav .icon, html:lang(en) .brand > span { display: none; }
+}
+@media (max-width: 780px), (max-height: 520px) and (pointer: coarse) {
+  html:lang(en) nav a, html:lang(en) nav button { white-space: normal; text-align: center; line-height: 1.1; padding-inline: 2px; }
+  html:lang(en) .sheet-actions button { padding-inline: 8px; }
+}
+@media (max-width: 375px) {
+  html:lang(en) .brand > span { font-size: 14px; }
+  html:lang(en) .mast-actions .primary .icon { display: none; }
+}

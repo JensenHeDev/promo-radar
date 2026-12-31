@@ -20,6 +20,27 @@ func TestEndOfMonthInCalendarZone(t *testing.T) {
 	}
 }
 
+func TestLocalizedCalendar(t *testing.T) {
+	now := time.Date(2026, 2, 28, 20, 0, 0, 0, time.UTC)
+	rows := []model.RecurringBenefit{{ID: "sample", Title: "周末,活动", Status: "active", Cycle: "daily", Notes: "说明"}}
+	zh := GenerateICS(rows, now)
+	en := GenerateLocalized(rows, now, "en")
+	if zh != GenerateLocalized(rows, now, "unknown") || strings.Contains(zh, "Claim ") {
+		t.Fatal("default language changed")
+	}
+	for _, line := range strings.Split(zh, "\r\n") {
+		if strings.HasPrefix(line, "SUMMARY:") || strings.HasPrefix(line, "DESCRIPTION:") || strings.HasPrefix(line, "X-WR-CALNAME:") {
+			continue
+		}
+		if !strings.Contains(en, line+"\r\n") {
+			t.Fatalf("calendar identity or timing changed: %q", line)
+		}
+	}
+	if !strings.Contains(en, "SUMMARY:Claim 周末\\,活动") || !strings.Contains(en, "Notes: 说明") {
+		t.Fatal("missing English labels or escaped original data")
+	}
+}
+
 func TestICSExportStructure(t *testing.T) {
 	out := GenerateICS([]model.RecurringBenefit{
 		{ID: "sample", Title: "模拟月度活动", Status: "active", Cycle: "monthly"},

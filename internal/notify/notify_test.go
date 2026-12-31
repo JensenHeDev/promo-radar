@@ -28,6 +28,21 @@ func TestDeliveryResultChecksProviderCodes(t *testing.T) {
 	}
 }
 
+func TestNotificationLanguage(t *testing.T) {
+	amount := 12.5
+	items := []model.PromoItem{{Title: "活动原文", Category: "bank", EstimatedAmount: &amount, SuggestedPath: "首页"}}
+	zh, _ := FormatPromoMarkdown(items)
+	en, body := formatPromoMarkdown(items, "en")
+	if !strings.Contains(zh, "本机自动推送") || !strings.Contains(en, "[Bank] 活动原文") ||
+		!strings.Contains(body, "Estimate: CNY 12.5") || !strings.Contains(body, "How to claim: 首页") {
+		t.Fatal("translated notification lost the original deal or value")
+	}
+	batch, _ := formatPromoMarkdown(append(items, items...), "en")
+	if !strings.Contains(batch, "2 deals") {
+		t.Fatal("expected an English batch heading")
+	}
+}
+
 func TestNotifyOnlyAcknowledgedCurrentItems(t *testing.T) {
 	var calls atomic.Int32
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -12,6 +12,7 @@ type CardAccount struct {
 
 // NotifyConfig configures external push channels and Windows desktop toast.
 type NotifyConfig struct {
+	Language      string  `json:"language,omitempty"` // Empty keeps legacy Chinese notifications.
 	Enabled       bool    `json:"enabled"`
 	Channel       string  `json:"channel"`
 	EndpointOrKey string  `json:"endpoint_or_key"`

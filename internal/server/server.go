@@ -1482,7 +1482,7 @@ func (s *Server) handleExportICS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	icsText := ics.GenerateICS(recurring, time.Now())
+	icsText := ics.GenerateLocalized(recurring, time.Now(), r.URL.Query().Get("lang"))
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="promo-radar-benefits.ics"`)
 	w.WriteHeader(http.StatusOK)
@@ -1495,11 +1495,11 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	res := notify.PushNotification(
-		profile.Notify,
-		"【本机自动推送】测试提醒成功",
-		"你的持卡过滤与推送通道已连通（支持卡农自动盯盘 + 清风线报投喂）。",
-	)
+	title, body := "【本机自动推送】测试提醒成功", "你的持卡过滤与推送通道已连通（支持卡农自动盯盘 + 清风线报投喂）。"
+	if profile.Notify.Language == "en" {
+		title, body = "Promo Radar test notification", "Your notification service is connected."
+	}
+	res := notify.PushNotification(profile.Notify, title, body)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": res["ok"]})
 }
 

@@ -11,12 +11,45 @@ let toastTimer, searchTimer, refreshTimer, expiryTimer;
 let refreshing = false, refreshQueued = false, version = 0, scanVersion = 0;
 let gallery = [], imageIndex = 0, searchAfterNavigation = false;
 
+// Update the open form in place. Recreating it would discard unsaved edits.
+function changeLanguage(choice) {
+  if (!["auto", "zh-CN", "en"].includes(choice)) return;
+  localeChoice = choice;
+  try { localStorage.setItem(localeKey, choice); } catch {}
+  locale = resolveLocale(choice, navigator.language);
+  document.documentElement.lang = locale;
+  refreshLabels();
+  refreshFilterLabels();
+  localize(document);
+  applyTheme();
+  if (state.db) {
+    for (const item of state.db.items) item.expiry = expiryInfo(item, state.db.today);
+    $("nav").dataset.view = "";
+    renderPage();
+  }
+  if (state.modal?.name === "profile") {
+    $("sheetTitle").textContent = t("settings.title");
+    for (const option of sheet.querySelectorAll(".card-tier option")) option.textContent = term(option.value);
+    for (const button of sheet.querySelectorAll("button[data-action]")) {
+      const action = button.dataset.action;
+      if (action !== "remove-card" && !button.classList.contains("icon-button")) continue;
+      button.title = t(action === "remove-card" ? "settings.remove" : "general.close");
+      button.setAttribute("aria-label", button.title);
+    }
+    const error = sheet.querySelector(".form-error");
+    if (error?.textContent) {
+      const key = Object.keys(ZH).find(k => ZH[k] === error.textContent || EN[k] === error.textContent);
+      if (key) error.textContent = t(key);
+    }
+  }
+}
+
 function applyTheme() {
-  const labels = { system: "跟随系统", light: "浅色", dark: "深色" };
+  const labels = { system: t("theme.system"), light: t("theme.light"), dark: t("theme.dark") };
   const icons = { system: "monitor", light: "sun", dark: "moon" };
   const button = $("btnThemeToggle");
   button.innerHTML = icon(icons[theme]);
-  button.title = `当前${labels[theme]}，切换主题`;
+  button.title = t("theme.label", { theme: labels[theme] });
   button.setAttribute("aria-label", button.title);
   document.documentElement.dataset.theme = theme === "system" ? (systemTheme.matches ? "dark" : "light") : theme;
 }
@@ -24,7 +57,7 @@ function toggleTheme() {
   theme = themes[(themes.indexOf(theme) + 1) % themes.length];
   try { localStorage.setItem(themeKey, theme); } catch {}
   applyTheme();
-  toast(`主题已切换为${{ system: "跟随系统", light: "浅色", dark: "深色" }[theme]}`);
+  toast(t("theme.changed", { theme: t("theme." + theme) }));
 }
 
 function toast(text, error = false) {
@@ -37,7 +70,7 @@ function toast(text, error = false) {
   toastTimer = setTimeout(() => { node.hidden = true; }, error ? 5500 : 3000);
 }
 function showError(error) {
-  const message = error.message || "操作失败，请重试";
+  const message = error.message || t("notice.failure");
   const banner = sheet.querySelector(".form-error");
   if (sheet.open && banner) {
     banner.textContent = message;
@@ -48,7 +81,7 @@ function showError(error) {
 }
 
 async function api(path, method = "GET", data) {
-  if (method !== "GET" && (!state.db || state.db.readOnly)) throw new Error("当前设备为只读模式");
+  if (method !== "GET" && (!state.db || state.db.readOnly)) throw new Error(t("notice.readonly"));
   const options = { method, cache: "no-store", credentials: "same-origin" };
   if (data !== undefined) {
     options.headers = { "Content-Type": "application/json" };
@@ -60,12 +93,12 @@ async function api(path, method = "GET", data) {
   try {
     const response = await fetch(path, options);
     const result = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(result?.detail || `请求失败（${response.status}）`);
-    if (!result) throw new Error("服务返回的数据无法解析");
+    if (!response.ok) throw new Error(explain(result?.detail) || t("notice.request", { status: response.status }));
+    if (!result) throw new Error(t("notice.parse"));
     return result;
   } catch (error) {
-    if (error.name === "AbortError") throw new Error("请求超时，请刷新数据核对结果");
-    if (error instanceof TypeError) throw new Error("无法连接服务，请检查网络后重试");
+    if (error.name === "AbortError") throw new Error(t("notice.timeout"));
+    if (error instanceof TypeError) throw new Error(t("notice.network"));
     throw error;
   } finally {
     clearTimeout(timer);
@@ -73,22 +106,22 @@ async function api(path, method = "GET", data) {
 }
 
 function renderNotice() {
-  const note = state.error || (!state.online ? "实时更新已断开，可手动刷新数据。" : "");
+  const note = state.error || (!state.online ? t("notice.offline") : "");
   $("notice").innerHTML = h`
-    ${state.db?.readOnly && h`<p>${icon("info")}只读模式 · 可查看、筛选、复制和导出日历</p>`}
-    ${note && h`<p class="warn">${icon("info")}${note}${action("refresh", "重试", "sync", "", "plain")}</p>`}`;
+    ${state.db?.readOnly && h`<p>${icon("info")}${t("notice.mode")}</p>`}
+    ${note && h`<p class="warn">${icon("info")}${note}${action("refresh", t("general.retry"), "sync", "", "plain")}</p>`}`;
 }
 function renderScan() {
   const status = $("scanStatusText");
   status.disabled = !state.db;
   status.classList.toggle("running", Boolean(state.scan.running || state.busy.has("scan")));
   status.classList.toggle("problem", !state.online || list(state.scan.errors).length > 0);
-  const label = !state.db ? "正在连接" : !state.online ? "更新中断" : scanLabel(state.scan);
-  status.title = `扫描设置 · ${label}`;
+  const label = !state.db ? t("scan.connect") : !state.online ? t("scan.disconnected") : scanLabel(state.scan);
+  status.title = `${t("scan.settings")} · ${label}`;
   status.setAttribute("aria-label", status.title);
   status.innerHTML = h`<i></i><span>${label}</span>${icon("settings")}`;
   const scanning = state.scan.running || state.busy.has("scan");
-  $("btnScanAll").innerHTML = h`${icon("scan")}<span>${scanning ? "扫描中" : "立即扫描"}</span>`;
+  $("btnScanAll").innerHTML = h`${icon("scan")}<span>${scanning ? t("scan.busy") : t("scan.now")}</span>`;
   for (const el of document.querySelectorAll("[data-write]")) {
     const { action, value } = el.dataset;
     // Keep the active row button focusable while its optimistic change is pending.
@@ -108,11 +141,11 @@ function renderResults() {
   if (!state.db) return;
   if (state.view === "feed") {
     const items = filterItems(state.db, state.filters);
-    $("feedCount").textContent = `${items.length} 条`;
+    $("feedCount").textContent = t("deals.count", { count: items.length });
     $("showcaseList").innerHTML = feedResults(items);
   } else if (state.view === "claims") {
     const records = filterClaims(summarize(state.db, state.range), state.claimFilters);
-    $("claimsCount").textContent = `${records.length} 笔`;
+    $("claimsCount").textContent = t("revenue.count", { count: records.length });
     $("claimsList").innerHTML = claimResults(records);
   }
 }
@@ -207,7 +240,7 @@ async function refreshDashboard() {
       refreshQueued = true;
       return;
     }
-    if (typeof payload !== "object" || Array.isArray(payload)) throw new Error("服务返回的数据无法解析");
+    if (typeof payload !== "object" || Array.isArray(payload)) throw new Error(t("notice.parse"));
     state.db = buildDashboard(payload);
     if (scanAtStart === scanVersion) state.scan = payload.scan_info || {};
     state.error = "";
@@ -218,7 +251,7 @@ async function refreshDashboard() {
     state.error = error.message;
     if (!state.db) {
       main.setAttribute("aria-busy", "false");
-      main.innerHTML = empty("无法载入优惠雷达", state.error, action("refresh", "重新加载", "sync", "", "primary"));
+      main.innerHTML = empty(t("notice.load"), state.error, action("refresh", t("general.reload"), "sync", "", "primary"));
     } else renderNotice();
   } finally {
     refreshing = false;
@@ -269,7 +302,7 @@ function openSheet(name, title, body, record = null) {
   toastNode.hidden = true;
   state.modal = { name, record, saving: false, restoreOpener };
   sheet.dataset.kind = name;
-  sheet.innerHTML = h`<header class="sheet-head"><h2 id="sheetTitle" tabindex="-1">${title}</h2>${iconButton("close", "关闭", "close")}</header>${body}`;
+  sheet.innerHTML = h`<header class="sheet-head"><h2 id="sheetTitle" tabindex="-1">${title}</h2>${iconButton("close", t("general.close"), "close")}</header>${body}`;
   if (!alreadyOpen) sheet.showModal();
   if (name === "profile") fillProfile(state.db.profile);
   if (name === "claim") previewClaim();
@@ -299,12 +332,12 @@ function openPhoto(item, index) {
 function displayPhoto() {
   document.body.append($("toast"));
   lightbox.innerHTML = h`<div class="photo-frame">
-    <img alt="活动附图 ${imageIndex + 1}" referrerpolicy="no-referrer" src="${gallery[imageIndex]}">
+    <img alt="${t("deals.image", { n: imageIndex + 1 })}" referrerpolicy="no-referrer" src="${gallery[imageIndex]}">
     <div class="photo-nav">
-      ${gallery.length > 1 && iconButton("previous", "上一张", "left")}
+      ${gallery.length > 1 && iconButton("previous", t("deals.prev"), "left")}
       <span class="num">${imageIndex + 1} / ${gallery.length}</span>
-      ${gallery.length > 1 && iconButton("next", "下一张", "right")}
-      ${iconButton("close-photo", "关闭图片", "close")}
+      ${gallery.length > 1 && iconButton("next", t("deals.next"), "right")}
+      ${iconButton("close-photo", t("deals.close"), "close")}
     </div></div>`;
 }
 function movePhoto(step) {
@@ -330,17 +363,17 @@ async function copyPath(value) {
     node.remove();
     previous?.focus({ preventScroll: true });
     if (!success) {
-      openSheet("copy", "请长按或全选复制", h`<div class="sheet-scroll"><textarea readonly rows="5" aria-label="领取路径">${value}</textarea></div>`);
+      openSheet("copy", t("deals.copyHelp"), h`<div class="sheet-scroll"><textarea readonly rows="5" aria-label="${t("deals.path")}">${value}</textarea></div>`);
       sheet.querySelector("textarea").select();
       return;
     }
   }
-  toast("已复制领取路径");
+  toast(t("deals.copied"));
 }
 
 function requireRecord(collection, id) {
   const row = state.db[collection].find(item => item.id != null && String(item.id) === id);
-  if (!row) throw new Error("记录已变更，请刷新数据");
+  if (!row) throw new Error(t("notice.changed"));
   return row;
 }
 const itemById = id => requireRecord("items", id);
@@ -351,7 +384,7 @@ const benefitRoute = id => `/api/recurring/${encodeURIComponent(id)}`;
 const claimRoute = id => `/api/claims/${encodeURIComponent(id)}`;
 
 async function mutate(key, operation, reload = true) {
-  if (state.db.readOnly) throw new Error("当前设备为只读模式");
+  if (state.db.readOnly) throw new Error(t("notice.readonly"));
   if (state.busy.has(key)) return;
   state.busy.add(key);
   version++;
@@ -367,7 +400,7 @@ async function mutate(key, operation, reload = true) {
 }
 function repaintItem(item) {
   if (state.view === "feed") renderPage();
-  if (state.modal?.name === "detail" && state.modal.record.id === item.id) openSheet("detail", "线报详情", promoDetail(item), item);
+  if (state.modal?.name === "detail" && state.modal.record.id === item.id) openSheet("detail", t("deals.detail"), promoDetail(item), item);
 }
 function toggleRead(item) {
   return mutate(`read-${item.id}`, async () => {
@@ -376,7 +409,7 @@ function toggleRead(item) {
     repaintItem(item);
     try {
       const result = await api(`${itemRoute(item.id)}/read`, "PUT", { read: item.read });
-      if (typeof result.read !== "boolean") throw new Error("未确认已读状态，请刷新后重试");
+      if (typeof result.read !== "boolean") throw new Error(t("notice.read"));
       if (result.read !== item.read) {
         item.read = result.read;
         repaintItem(item);
@@ -404,13 +437,13 @@ function toggleBenefit(b) {
       const result = await api(`${benefitRoute(b.id)}/toggle-claim`, "POST");
       const { benefit, claimed: done } = result;
       if (!benefit || typeof benefit !== "object" || Array.isArray(benefit) || typeof done !== "boolean") {
-        throw new Error("未确认打卡状态，请刷新后重试");
+        throw new Error(t("notice.claim"));
       }
       // A partial response must not keep an optimistic change that the server reversed.
       const history = updatePeriod(benefit.claimed_periods ?? before, result.period || period, done);
       Object.assign(b, benefit, { claimed_periods: history });
       renderPage();
-      toast(result.claimed ? "本期已打卡，实际收益可另记一笔" : "已撤销本期打卡");
+      toast(result.claimed ? t("recurring.mark") : t("recurring.unmark"));
     } catch (error) {
       if (before === undefined) delete b.claimed_periods;
       else b.claimed_periods = before;
@@ -420,24 +453,24 @@ function toggleBenefit(b) {
   });
 }
 function openClaim(c = {}) {
-  openSheet("claim", c.id ? "编辑领取记录" : "记一笔", claimForm(c), c);
+  openSheet("claim", c.id ? t("claim.edit") : t("claim.log"), claimForm(c), c);
 }
 function openBenefit(b = {}) {
-  openSheet("benefit", b.id ? "编辑打卡活动" : "新增打卡活动", benefitForm(b), b);
+  openSheet("benefit", b.id ? t("recurring.editTitle") : t("recurring.addTitle"), benefitForm(b), b);
 }
 function openDelete(kind, id) {
   const metadata = {
-    item: ["线报", itemRoute, itemById], benefit: ["打卡活动", benefitRoute, benefitById], claim: ["领取记录", claimRoute, claimById],
+    item: [itemRoute, itemById], benefit: [benefitRoute, benefitById], claim: [claimRoute, claimById],
   };
-  const [noun, route, lookup] = metadata[kind];
-  const note = kind === "benefit" ? "同时移除该活动的打卡历史，已记账的收益保留。" :
-    kind === "claim" ? "收益统计将随之更新，已开启的自动同步也会执行删除。" : "已保存的领取记录和打卡活动会保留。";
-  openSheet("delete", `删除${noun}？`, formShell("delete", h`<h3>${lookup(id).title}</h3><p class="help">${note}删除后无法恢复。</p>`, "确认删除"), route(id));
+  const [route, lookup] = metadata[kind];
+  const note = kind === "benefit" ? t("delete.history") :
+    kind === "claim" ? t("delete.sync") : t("delete.retain");
+  openSheet("delete", t("delete." + kind), formShell("delete", h`<h3>${lookup(id).title}</h3><p class="help">${note} ${t("delete.irreversible")}</p>`, t("delete.confirm")), route(id));
 }
 function finishClaim(response) {
   const sync = response.claim?.wealth_sync_status;
   closeSheet();
-  toast(sync === "synced" ? "记录已保存并同步" : sync === "failed" ? "记录已保存，云端同步失败" : "领取记录已保存", sync === "failed");
+  toast(sync === "synced" ? t("sync.saved") : sync === "failed" ? t("sync.partial") : t("claim.saved"), sync === "failed");
 }
 async function submitSheet(form) {
   const modal = state.modal;
@@ -468,34 +501,37 @@ async function submitSheet(form) {
         case "benefit":
           await api(record.id ? benefitRoute(record.id) : "/api/recurring", record.id ? "PUT" : "POST", readBenefit(record));
           closeSheet();
-          toast("打卡活动已保存");
+          toast(t("recurring.saved"));
           break;
         case "promote":
           await api(`${itemRoute(record.id)}/promote`, "POST", readBenefit(record, true));
           closeSheet();
-          toast("已加入周期打卡");
+          toast(t("deals.promoted"));
           break;
         case "delete":
           await api(record, "DELETE");
           closeSheet();
-          toast("已删除");
+          toast(t("delete.done"));
           break;
         case "profile": {
           const response = await api("/api/profile", "PUT", readProfile(state.db.profile));
           closeSheet();
-          toast(response.recompute ? `已保存设置，重新匹配 ${response.recompute.total} 条线报` : "已保存设置");
+          toast(response.recompute ? t("notice.recompute", { count: response.recompute.total }) : t("notice.saved"));
           break;
         }
         case "import": {
           const text = textInput("ingestTextarea");
-          if (!text) throw new Error("请粘贴线报内容");
+          if (!text) throw new Error(t("import.require"));
           const source = $("ingestSource").value;
           const data = { text, source, source_label: source === "qinfeng" ? "清风线报" : "手动投喂", split_messages: true };
           const result = await api("/api/ingest", "POST", data);
           $("ingestTextarea").value = "";
-          $("ingestResultBox").textContent = `解析 ${result.parsed_blocks} 条，新增 ${result.added_count} 条，匹配或待核实 ${numeric(result.matched) + numeric(result.maybe)} 条，过滤 ${result.filtered} 条，跳过重复 ${result.skipped_dup} 条。`;
+          $("ingestResultBox").textContent = t("import.result", {
+            parsed: result.parsed_blocks, added: result.added_count, matched: numeric(result.matched) + numeric(result.maybe),
+            filtered: result.filtered, dupes: result.skipped_dup,
+          });
           const warnings = list(result.warnings);
-          toast(warnings.length ? "已导入，" + warnings.join("，") : "导入完成", !!warnings.length);
+          toast(warnings.length ? t("import.warning", { warning: warnings.map(explain).join(" · ") }) : t("import.done"), !!warnings.length);
           break;
         }
       }
@@ -514,14 +550,14 @@ function scanNow(source) {
   return mutate("scan", async () => {
     if (state.modal?.name === "scan") closeSheet();
     const result = await api(`/api/scan/${source}`, "POST");
-    toast(`扫描完成，新增 ${result.new_count ?? 0} 条线报${list(result.errors).length ? "，部分来源异常" : ""}`);
+    toast(t("scan.finished", { count: result.new_count ?? 0 }) + (list(result.errors).length ? t("scan.partial") : ""));
   });
 }
 function syncClaims() {
   return mutate("sync", async () => {
-    toast("正在同步未同步记录…");
+    toast(t("sync.saving"));
     const result = await api("/api/claims/sync-all", "POST");
-    toast(`同步成功 ${result.synced} 笔，失败 ${result.failed} 笔`, !!result.failed);
+    toast(t("sync.summary", { ok: result.synced, failed: result.failed }), !!result.failed);
   });
 }
 async function scheduleChange(select) {
@@ -534,7 +570,7 @@ async function scheduleChange(select) {
       const result = await api("/api/schedule", "POST", { interval_minutes: value });
       state.db.profile.scan_interval_minutes = value;
       if (result.scan_info && scanAtStart === scanVersion) state.scan = result.scan_info;
-      toast(value ? `已设为每 ${value} 分钟扫描` : "自动扫描已暂停");
+      toast(value ? t("scan.scheduled", { count: value }) : t("scan.paused"));
     });
   } catch (e) {
     select.value = String(prev);
@@ -578,7 +614,7 @@ async function dispatch(button) {
   if (name === "theme") return toggleTheme();
   if (name === "refresh") {
     if (state.modal?.name === "scan") closeSheet();
-    if (await refreshDashboard()) toast("数据已刷新");
+    if (await refreshDashboard()) toast(t("general.reloaded"));
     return;
   }
   if (!state.db || state.modal?.saving || button.disabled || button.getAttribute("aria-disabled") === "true") return;
@@ -597,8 +633,8 @@ async function dispatch(button) {
       break;
     case "reset": resetFilters(); break;
     case "filters":
-      openSheet("filters", "筛选与排序", formShell("filters", h`<div class="fields">${filterControls(true)}</div>`,
-        "应用筛选", action("reset-drawer", "重置")));
+      openSheet("filters", t("filters.title"), formShell("filters", h`<div class="fields">${filterControls(true)}</div>`,
+        t("filters.apply"), action("reset-drawer", t("filters.default"))));
       break;
     case "reset-drawer":
       closeSheet();
@@ -612,22 +648,22 @@ async function dispatch(button) {
       if (row) focusRow(row);
       break;
     }
-    case "keys": openSheet("keys", "快捷键", shortcuts()); break;
+    case "keys": openSheet("keys", t("keys.title"), shortcuts()); break;
     case "close": closeSheet(); break;
-    case "scan-settings": openSheet("scan", "扫描与维护", scanSettings()); break;
+    case "scan-settings": openSheet("scan", t("scan.title"), scanSettings()); break;
     case "scan": return scanNow(value);
     case "enrich-all": return mutate(name, async () => {
-      toast("正在补全缺失图片…");
+      toast(t("scan.images"));
       const result = await api("/api/items/enrich-missing", "POST");
-      toast(`检查 ${result.checked} 条，补全 ${result.enriched} 条，新增 ${result.new_images} 张图片`);
+      toast(t("scan.result", { total: result.checked, updated: result.enriched, images: result.new_images }));
     });
     case "recompute": return mutate(name, async () => {
       await api("/api/items/recompute", "POST");
-      toast("已按卡包规则重新匹配");
+      toast(t("scan.recomputed"));
     });
     case "detail": {
       const item = itemById(value);
-      openSheet("detail", "线报详情", promoDetail(item), item);
+      openSheet("detail", t("deals.detail"), promoDetail(item), item);
       if (!item.read && !state.db.readOnly) return toggleRead(item);
       break;
     }
@@ -640,21 +676,21 @@ async function dispatch(button) {
     case "copy-benefit": return copyPath(benefitById(value).claim_path);
     case "enrich": return mutate(`${name}-${value}`, async () => {
       const item = itemById(value);
-      toast("正在补抓详情…");
+      toast(t("scan.detail"));
       const result = await api(`${itemRoute(value)}/enrich`, "POST");
       if (result.item) {
         const updated = buildDashboard({ items: [result.item], today: state.db.today }).items[0];
         Object.assign(item, updated);
         repaintItem(item);
       }
-      if (result.enriched === false) toast("未获取到新内容，可稍后重试");
-      else toast(result.new_images ? `已补全详情，新增 ${result.new_images} 张图片` : "已更新详情");
+      if (result.enriched === false) toast(t("scan.same"));
+      else toast(result.new_images ? t("scan.added", { count: result.new_images }) : t("scan.updated"));
     });
     case "promote": {
       const item = itemById(value);
       const cycle = Object.hasOwn(CYCLES, item.recurrence) ? item.recurrence : "monthly";
       const prefill = { title: item.title, cycle, estimated_value: item.estimated_amount, claim_path: item.suggested_path };
-      openSheet("promote", "加入周期打卡", benefitForm(prefill, true), item);
+      openSheet("promote", t("deals.promote"), benefitForm(prefill, true), item);
       break;
     }
     case "delete-item": openDelete("item", value); break;
@@ -676,17 +712,17 @@ async function dispatch(button) {
     case "add-claim": openClaim(); break;
     case "edit-claim": openClaim(claimById(value)); break;
     case "delete-claim": openDelete("claim", value); break;
-    case "settle": openSheet("settle", "核销领取记录", settleForm(claimById(value)), claimById(value)); break;
-    case "import": openSheet("import", "导入线报", importForm()); break;
+    case "settle": openSheet("settle", t("claim.settle"), settleForm(claimById(value)), claimById(value)); break;
+    case "import": openSheet("import", t("import.title"), importForm()); break;
     case "inbox": return mutate(name, async () => {
       const modal = state.modal;
       const result = await api("/api/ingest/inbox", "POST");
-      const message = result.files_scanned ? `扫描 ${result.files_scanned} 个文件，新增 ${result.added_count} 条` : result.message || "没有待导入文件";
+      const message = result.files_scanned ? t("import.files", { files: result.files_scanned, added: result.added_count }) : explain(result.message) || t("import.empty");
       if (modal === state.modal) $("ingestResultBox").textContent = message;
       toast(message);
     });
     case "profile":
-      openSheet("profile", "管理与设置", new Markup($("profileTemplate").innerHTML));
+      openSheet("profile", t("settings.title"), new Markup($("profileTemplate").innerHTML));
       break;
     case "profile-tab": profileTab(value); break;
     case "add-card":
@@ -703,12 +739,12 @@ async function dispatch(button) {
     case "sync": return syncClaims();
     case "test-notify": return mutate(name, async () => {
       const res = await api("/api/notify/test", "POST");
-      toast(res.ok ? "测试通知已发送" : "推送失败，请检查已保存的设置", !res.ok);
+      toast(res.ok ? t("notice.sent") : t("notice.error"), !res.ok);
     }, false);
     case "test-wealth": return mutate(name, async () => {
       const { base_url, username, password } = readWealth(state.db.profile);
       const res = await api("/api/wealth-sync/test", "POST", { base_url, username, password });
-      toast(res.ok ? "云端连接成功" : "连接失败，请检查云端地址与账号设置", !res.ok);
+      toast(res.ok ? t("sync.ok") : t("sync.error"), !res.ok);
     }, false);
   }
 }
@@ -747,6 +783,7 @@ function bindEvents() {
   });
   document.addEventListener("change", event => {
     const input = event.target;
+    if (input.id === "uiLanguage") changeLanguage(input.value);
     if (input.dataset.filter && !sheet.open) {
       state.filters[input.dataset.filter] = input.value;
       updateView();
@@ -788,7 +825,7 @@ function bindEvents() {
   document.addEventListener("error", event => {
     if (event.target.tagName !== "IMG") return;
     event.target.hidden = true;
-    if (lightbox.contains(event.target)) toast("图片无法加载", true);
+    if (lightbox.contains(event.target)) toast(t("deals.imageError"), true);
   }, true);
   document.addEventListener("focusout", event => {
     if (event.target.type === "search") setTimeout(flushRefresh, 100);
@@ -807,7 +844,7 @@ function bindEvents() {
         searchAfterNavigation = true;
         location.hash = "feed";
       } else ($("searchInput") || $("claimsSearchInput"))?.focus();
-    } else if (event.key === "?") openSheet("keys", "快捷键", shortcuts());
+    } else if (event.key === "?") openSheet("keys", t("keys.title"), shortcuts());
     else if (event.key.toLowerCase() === "n" && !state.db.readOnly) openClaim();
     else if (["1", "2", "3"].includes(event.key)) location.hash = ["feed", "ledger", "claims"][Number(event.key) - 1];
   });
@@ -818,7 +855,10 @@ function bindEvents() {
   window.addEventListener("online", () => scheduleRefresh());
 }
 function start() {
+  document.documentElement.lang = locale;
+  localize(document);
   applyTheme();
+  renderScan();
   systemTheme.addEventListener("change", applyTheme);
   bindEvents();
   navigate();

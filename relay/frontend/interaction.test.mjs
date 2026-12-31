@@ -22,7 +22,7 @@ async function test(name, run) {
 
 // Only implement the DOM operations used by these event paths. Inspect rendered
 // HTML separately. Layout, native tab order and modal containment require a browser.
-async function boot(data = {}) {
+async function boot(data = {}, preferences = new Map()) {
   const nodes = new Map(), timers = new Map(), requests = [], writes = [];
   let serial = 0, stream;
   let doc;
@@ -86,11 +86,12 @@ async function boot(data = {}) {
   };
   const context = createContext({
     document: doc, window, location, URL, Date: Clock, AbortController, navigator: { clipboard: mock.clipboard },
+    localStorage: { getItem: k => preferences.get(k), setItem: (k, v) => preferences.set(k, v) },
     EventSource: Events, fetch: mock.fetch, FormData: class { constructor(form) { return Object.entries(form.fields); } },
     setTimeout(fn, delay) { timers.set(++serial, { fn, delay }); return serial; },
     clearTimeout(id) { timers.delete(id); },
   });
-  for (const name of ["radar.js", "views.js", "forms.js", "app.js"]) {
+  for (const name of ["locale-zh-CN.js", "locale-en.js", "i18n.js", "radar.js", "views.js", "forms.js", "app.js"]) {
     new Script(read(name), { filename: name }).runInContext(context, { timeout: 1000 });
   }
   await tick();
@@ -414,9 +415,31 @@ await test("内联脚本语法、页面入口、主题、引用策略和设置�
   assert.match(html, /name="referrer" content="no-referrer"/);
   assert.match(html, /value="wxpusher"/);
   assert.doesNotMatch(html, /\son(?:click|input|change|load|error)=/i);
-  for (const name of ["radar.js", "views.js", "forms.js", "app.js", "styles.css"]) {
+  for (const name of ["locale-zh-CN.js", "locale-en.js", "i18n.js", "radar.js", "views.js", "forms.js", "app.js", "styles.css"]) {
     assert.ok(html.includes("/static/" + name + "?v="));
   }
+});
+
+await test("Language switching keeps drafts, filters and read-only permissions without a write", async () => {
+  const preferences = new Map();
+  const ui = await boot({ read_only: true }, preferences);
+  await ui.dispatch(ui.button("profile"));
+  ui.node("profLivingRegions").value = "示例地区";
+  ui.state.filters.q = "draft";
+  const input = ui.node("uiLanguage");
+  input.value = "en";
+  ui.doc.emit("change", { target: input });
+  assert.equal(ui.doc.documentElement.lang, "en");
+  assert.equal(ui.node("profLivingRegions").value, "示例地区");
+  assert.equal(ui.node("profileFields").disabled, true);
+  assert.equal(ui.state.filters.q, "draft");
+  assert.equal(ui.requests.length, 0);
+  assert.deepEqual([...preferences.entries()], [["promo_radar_locale", "en"]]);
+  const next = await boot({}, preferences);
+  assert.match(next.node("nav").innerHTML, /Earnings Ledger/);
+  input.value = "zh-CN";
+  ui.doc.emit("change", { target: input });
+  assert.match(ui.node("nav").innerHTML, /收益台账/);
 });
 
 for (const name of failures) console.error("FAIL " + name);

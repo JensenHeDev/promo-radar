@@ -1,99 +1,57 @@
-# Promo Radar · 优惠雷达
+# Promo Radar
 
-一个在本机运行的中文优惠管理工具。按银行、地区和卡种筛选线报，把反复可领的活动加入周期打卡，再按实际到账金额核算收益。桌面和手机浏览器共用同一份本地账本。
+**English** · [简体中文](README.zh-CN.md) · [Development](docs/development.md)
 
-Go 服务内嵌网页资源，运行时无需 Node.js、Python 或独立数据库。项目采用 [MIT 许可证](LICENSE)。本次变更见[更新说明](CHANGELOG.md)。
+![Promo Radar finds bank offers and tracks realised rewards](docs/assets/pr-hero-banner-en.jpg)
 
-## Windows x64 直接下载
+Find Chinese bank and payment offers that match your cards, track recurring rewards, and record what you actually earn. The Go service embeds a bilingual web app. Your phone and desktop can use the same local ledger.
 
-[下载 promo-radar.exe](https://github.com/JensenHeDev/promo-radar/releases/latest/download/promo-radar.exe) · [版本说明](https://github.com/JensenHeDev/promo-radar/releases/latest) · [SHA-256 校验文件](https://github.com/JensenHeDev/promo-radar/releases/latest/download/SHA256SUMS.txt)
+**English and 简体中文** are available under **Settings → Language**. The built-in sources and eligibility rules focus on mainland China. Original posts stay in their source language, and amounts are in CNY. No account, Node.js, Python or database server is required to run the app.
 
-将 EXE 放进有写入权限的独立文件夹。打开该文件夹中的 PowerShell，先用第一行命令核对哈希与同一版本的校验文件是否一致，再用第二行命令启动。
+## Run the current code
 
-```powershell
-Get-FileHash .\promo-radar.exe -Algorithm SHA256
-.\promo-radar.exe --addr 127.0.0.1:18765 --open
-```
-
-该命令仅允许本机访问。直接双击 EXE 会使用默认监听地址，允许局域网连接。升级时先正常退出旧程序并备份数据，再替换 EXE。
-
-## 从源码启动
-
-准备 Git 和 Go 1.27.5 或与 [go.mod](go.mod) 兼容的更高版本。在 Windows PowerShell 中克隆仓库。
+Use Git and Go 1.27.5 or a compatible newer toolchain ([go.mod](go.mod)). From PowerShell on Windows, run the following commands in a writable directory.
 
 ```powershell
 git clone https://github.com/JensenHeDev/promo-radar.git
 cd promo-radar
-```
-
-在仓库根目录构建并启动。
-
-```powershell
 go build -trimpath -ldflags="-s -w" -o promo-radar.exe ./cmd/promo-radar
-.\promo-radar.exe --addr 127.0.0.1:18765 --open
+.\promo-radar.exe --addr 127.0.0.1:18765 --dir ./local --open
 ```
 
-更改 `static/` 下的文件后需要重新构建。预编译程序在 GitHub Releases 中提供。下文介绍当前源码的行为，[未发布的修复](CHANGELOG.md#未发布)需从源码构建后使用。
+Open [the dashboard](http://127.0.0.1:18765) if the browser does not open. The command keeps records under `local/data/` and imports under `local/inbox/`. Keep using the same `--dir` after upgrades. For Unix shells and an isolated test build, see [Development](docs/development.md).
 
-## 首次使用
+### Windows x64 releases
 
-使用上面的启动命令后，浏览器会打开 <http://127.0.0.1:18765>。
+[Download the EXE](https://github.com/JensenHeDev/promo-radar/releases/latest/download/promo-radar.exe) · [SHA256SUMS.txt](https://github.com/JensenHeDev/promo-radar/releases/latest/download/SHA256SUMS.txt) · [Release notes](https://github.com/JensenHeDev/promo-radar/releases/latest)
 
-1. 打开 **管理 → 卡包与规则**，选择设备，填写常用地区、银行和卡种。只需描述卡的适用条件，请勿输入卡号、验证码或网银密码。
-2. 首次启动时卡包和周期活动为空，定时扫描、推送和外部同步默认关闭。可先使用 **导入** 粘贴一条示例线报，如「上海招行信用卡满 100 元减 20 元，明天截止」。没有对应卡时查看 **未持卡**。
-3. 打开详情查看匹配依据、待核实条件、附图和领取路径。需要重复领取的活动可加入 **周期打卡**。允许访问相应站点后再手动扫描，或在扫描设置中调整间隔。设为 0 可暂停调度。
-4. 在 **收益台账** 记录面值、成本和实际收入。未到账可先记为待核销，到账后再核销。
+Put the EXE in a writable folder. Run `Get-FileHash .\promo-radar.exe -Algorithm SHA256` and compare it with the checksum from the **same release** before starting it with the last command above. The v1.0.0 binary predates this bilingual interface. Build from source for [unreleased changes](CHANGELOG.md).
 
-## 主要功能
+## Try a deal without scanning
 
-- **线报** 支持卡农、清风来源及文本导入。合并重复条目，保留来源和图片。可结合关键词、银行、状态、最低金额及截止时间筛选。截止时间和卡种判断仅供参考，请以活动页面为准。
-- **周期打卡** 支持每日、每周和每月活动，查看本期待领进度并导出 `.ics` 日历。打卡估值单独显示，不计入已实现收益。导出的提醒使用上海时间。每月 29 至 31 日的提醒会跳过没有该日期的月份。
-- **收益台账** 可切换本周、本月、历史月份与全部月份，按银行或平台查看分布。周一为一周起点，统计使用服务端日期和记账日期。
-- **交互** 支持明暗主题、移动筛选抽屉、图片预览和分批加载。按 `/` 搜索，按 `1`、`2`、`3` 切换三个页面，按 `Esc` 关闭弹窗。SSE 推送进度与数据变化，重连后自动刷新。
+1. Open **Settings → Cards & Rules**. Add a sample card with bank `招商银行`, account region `上海` and type **Credit card**. Save settings. Never enter a card number, PIN or bank password.
+2. Choose **Import → Other pasted text**, paste `上海招行信用卡满100元减20元，明天截止` and import. This means “Spend CNY 100 with a Shanghai CMB credit card and save CNY 20 by tomorrow.” The estimated benefit is **20**, not the spending threshold. Check **Card not held** if the card is absent.
+3. Open **Details** to check requirements and the original wording. For a repeating offer, choose **Add to recurring rewards**. Marking it claimed tracks completion separately from money received.
+4. Choose **Log entry**. A voucher with a face value of 20 and cost of 1 contributes 20 to pending face value until redeemed. Receiving 18 produces **17 CNY net earnings**. Voiding it instead would deduct the cost of 1.
 
-| 记录状态 | 净收益 | 待核销面值 |
-| --- | --- | --- |
-| 已兑现 | 实际收入减成本 | 不计 |
-| 待核销 | 暂不计入 | 按面值统计 |
-| 已作废 | 扣除成本 | 不计 |
+## Privacy and network access
 
-例如，面值 20 元、成本 1 元的券以 18 元兑现，净收益增加 17 元。待核销期间只计入待核销面值。
+**The default bind address is `:18765` on all interfaces. There is no user login.** Prefer the loopback command above. Double-clicking the EXE and the included Windows launch helpers use the default. On a trusted LAN, `--lan-readonly` prevents non-loopback clients from writing. They can still read the ledger and export calendars. Keep this service off the public internet, port forwards and public reverse proxies.
 
-## 访问与隐私
+New installations start with automatic scans and external integrations disabled. Opening remote images or scanning contacts the relevant sites. Optional AI review, notifications and ledger sync send data to the configured services. Only process authorized material. Keep the working directory, backups and exported calendars private.
 
-| 使用场景 | Windows 命令 |
+## Documentation
+
+| If you want to… | Read |
 | --- | --- |
-| 仅本机访问，推荐 | `.\promo-radar.exe --addr 127.0.0.1:18765 --open` |
-| 本机可写，局域网设备只读 | `.\promo-radar.exe --lan-readonly --open` |
-| 可信局域网内允许记账与打卡 | `.\promo-radar.exe --open` |
+| Use filters, schedules, reminders and the ledger | [User guide](docs/user-guide.md) |
+| Understand the server, browser state and live updates | [Architecture](docs/architecture.md) |
+| Extend a source or check why a deal was filtered | [Collection and matching](docs/data-pipeline.md) |
+| Move, upgrade or recover a ledger | [Storage and recovery](docs/storage.md) |
+| Build a client | [HTTP API and events](docs/api.md) |
+| Run tests and produce a single executable | [Development](docs/development.md) |
+| Propose changes or translations | [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) |
 
-**未指定监听地址时，程序默认监听所有网络接口。** 根目录的快捷启动与开机启动脚本也使用这一默认值。手机与电脑在同一可信网络时，可在手机浏览器访问电脑的局域网地址和端口 18765。
+Project visuals are kept in [`docs/assets/`](docs/assets/), including this English [hero banner](docs/assets/pr-hero-banner-en.jpg), English [social preview](docs/assets/pr-social-preview-en.png), and their [Chinese counterparts](README.zh-CN.md).
 
-局域网只读模式按直连地址判断，仍可查看账本和导出日历。服务没有用户登录认证，请勿公开到互联网、映射公网端口或用本机反向代理对外提供访问。
-
-抓取来源、加载远程图片和启用可选集成会产生相应网络请求。只处理有权使用的资料，遵守来源站点的访问与使用规则。提交问题时请用虚构数据复现，不要附上本地配置、导入内容、日志或备份。
-
-## 数据、升级和恢复
-
-- 默认在程序目录下使用 `data/` 和 `inbox/`。可通过 `--dir` 指定包含这两个目录的根目录。配置、线报、周期活动和领取记录分别保存在本机 JSON 文件中。
-- 写入时保留上一份有效版本为同目录的 `.bak`，通过临时文件替换主文件。备份同样可能含有私密信息。不要让多个程序同时写入同一数据目录。
-- 从线报加入的打卡活动会记录来源，删除活动后可从原线报再次加入。旧版活动缺少来源标识时，删除不会自动清除原线报的「已加入打卡」标记。
-- 升级前正常退出旧服务并单独备份数据。构建新版后使用原数据目录启动。首次启动的空白配置不会替换已有记录。
-- 若读取失败，先停止所有写入程序，另存原件与备份，确认备份有效后再恢复对应文件。程序回退与数据恢复需要分别处理。
-
-## 开发与验证
-
-前端与集成测试需要 Node.js 22。无需安装 npm 依赖。在项目根目录运行以下命令。
-
-```powershell
-go test ./...
-go vet ./...
-node relay/frontend/verify.mjs
-node --test relay/frontend/metrics.test.mjs relay/frontend/interaction.test.mjs
-go build -o promo-radar.exe ./cmd/promo-radar
-node --test qa/embedded.test.mjs
-```
-
-使用 `node qa/preview.mjs` 启动独立模拟实例，或加 `--empty` 查看空列表。请访问终端给出的随机回环地址。预览使用临时目录和虚构数据，关闭自动扫描与外部集成。不要在预览里手动抓取或开启集成。按 Ctrl+C 退出，最长运行 30 分钟。
-
-更多信息见[开发与验证指南](docs/development.md)。
+Released under the [MIT License](LICENSE).
