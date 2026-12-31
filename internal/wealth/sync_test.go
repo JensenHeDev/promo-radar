@@ -10,6 +10,42 @@ import (
 	"promo-radar/internal/model"
 )
 
+func TestSyncFailureInSuccessfulHTTPResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"模拟失败"}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.Client())
+	cfg := model.WealthSyncConfig{BaseURL: srv.URL, Username: "fixture"}
+	c.SetCachedCookie(srv.URL, cfg.Username, "mock")
+	id := 17
+	if c.SyncClaimUpdate(cfg, model.ClaimRecord{WealthSyncID: &id}).OK || c.SyncClaimDelete(cfg, id).OK {
+		t.Fatal("explicit rejection acknowledged")
+	}
+}
+
+func TestCreateRequiresValidRemoteID(t *testing.T) {
+	for _, body := range []string{"", "invalid", `{"id":0}`, `{"id":-1}`, `{"id":2.5}`, `{"ok":false,"id":31}`, `{"ok":true}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		c := NewClient(srv.Client())
+		c.SetCachedCookie(srv.URL, "fixture", "mock")
+		got := c.SyncClaimCreate(model.WealthSyncConfig{BaseURL: srv.URL, Username: "fixture"}, model.ClaimRecord{})
+		srv.Close()
+		if got.OK || got.RemoteID != nil || got.Error == "" {
+			t.Error("missing or invalid remote ID acknowledged")
+		}
+	}
+}
+
+func TestSyncMatchesLedgerRounding(t *testing.T) {
+	got := ClaimToWealthPayload(model.ClaimRecord{Status: "sold", CostYuan: 1.005, FaceValueYuan: 10.075, ActualIncomeYuan: 10.075})
+	if got["cost_yuan"] != 1.01 || got["face_value_yuan"] != 10.08 || got["actual_income_yuan"] != 10.08 {
+		t.Error("synced amounts differ from displayed amounts")
+	}
+}
+
 func TestWealthSyncLoginCacheReauth(t *testing.T) {
 	c := model.ClaimRecord{
 		ID:               "clm_test1",

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -170,13 +171,14 @@ var (
 	shoppingSpecRe  = regexp.MustCompile(`\d+(?:\.\d+)?\s*(?:g|kg|ml|mL|L|片|粒|袋|盒|瓶|罐|桶|包|抽|卷|支|攴)\s*[*×xX]\s*\d+`)
 	shoppingPriceRe = regexp.MustCompile(`到手\s*\d|折\s*\d+(?:\.\d+)?\s*/`)
 
-	amt2Re      = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[-－—]\s*(\d+(?:\.\d+)?)`)
-	amt3Re      = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*毛`)
-	amt4Re      = regexp.MustCompile(`(?:立减金|立减|红包|虹包|红苞|送了|送|直接提现|提现|给|返|抵|减|大水|水|数币)\D{0,4}(\d+(?:\.\d+)?)`)
-	amt5Re      = regexp.MustCompile(`(\d+(?:\.\d+)?)`)
-	amt5TailRe  = regexp.MustCompile(`^\s*(?:元|块|亓)\s*(?:立减金|红包|虹包|券|劵|数币|话费)?`)
-	amt6Re      = regexp.MustCompile(`(?i)(?:H夏|华夏|工行|农行|建行|招行|中行|交行|中信|邮储)\s*(0\.\d+)`)
-	maoSuffixRe = regexp.MustCompile(`^\s*毛`)
+	amt2Re          = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[-－—]\s*(\d+(?:\.\d+)?)`)
+	amt3Re          = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[毛角]`)
+	amt4Re          = regexp.MustCompile(`(?:立减金|立减|红包|虹包|红苞|送了|送|直接提现|提现|给|返|抵|减|大水|水|数币)\D{0,4}(\d+(?:\.\d+)?)`)
+	amt5Re          = regexp.MustCompile(`(\d+(?:\.\d+)?)`)
+	amt5TailRe      = regexp.MustCompile(`^\s*(?:元|块|亓)\s*(?:立减金|红包|虹包|券|劵|数币|话费)?`)
+	amt6Re          = regexp.MustCompile(`(?i)(?:H夏|华夏|工行|农行|建行|招行|中行|交行|中信|邮储)\s*(0\.\d+)`)
+	nonYuanSuffixRe = regexp.MustCompile(`^\s*[毛角%％折]`)
+	spendThreshold  = regexp.MustCompile(`(?:满|最低消费|单笔消费)\s*\d+(?:\.\d+)?\s*(?:元|块|亓)`)
 
 	coreTokenRe = regexp.MustCompile(`[\p{Han}a-zA-Z0-9]+`)
 
@@ -669,6 +671,8 @@ func ExtractAmount(text string) *float64 {
 		clean = discount.ReplaceAllString(clean, " ")
 	}
 
+	// Do not treat a coupon's minimum spend as its face value.
+	clean = spendThreshold.ReplaceAllString(clean, " ")
 	var candidates []float64
 	for _, m := range amt2Re.FindAllStringSubmatch(clean, -1) {
 		a, err1 := strconv.ParseFloat(m[1], 64)
@@ -678,14 +682,14 @@ func ExtractAmount(text string) *float64 {
 		}
 	}
 	for _, m := range amt3Re.FindAllStringSubmatch(clean, -1) {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
-			candidates = append(candidates, math.Round(v*0.1*100)/100)
+		if v, err := strconv.ParseFloat(m[1], 64); err == nil && v > 0 && v <= 1e7 {
+			candidates = append(candidates, math.Round(v*10)/100)
 		}
 	}
 	for _, idx := range amt4Re.FindAllStringSubmatchIndex(clean, -1) {
 		numStr := clean[idx[2]:idx[3]]
 		tail := clean[idx[3]:]
-		if maoSuffixRe.MatchString(tail) {
+		if nonYuanSuffixRe.MatchString(tail) {
 			continue
 		}
 		if v, err := strconv.ParseFloat(numStr, 64); err == nil && v > 0 && v <= 1000 {
@@ -695,7 +699,7 @@ func ExtractAmount(text string) *float64 {
 	for _, idx := range amt5Re.FindAllStringSubmatchIndex(clean, -1) {
 		numStr := clean[idx[2]:idx[3]]
 		tail := clean[idx[3]:]
-		if maoSuffixRe.MatchString(tail) {
+		if nonYuanSuffixRe.MatchString(tail) {
 			continue
 		}
 		if !amt5TailRe.MatchString(tail) {
@@ -730,7 +734,7 @@ func ExtractAmount(text string) *float64 {
 
 // DetectRecurrence classifies promo frequency.
 func DetectRecurrence(text string) string {
-	if containsAny(text, []string{"每月", "月月", "月度", "1号", "1日", "月初", "月末", "月享"}) {
+	if containsAny(text, []string{"每月", "月月", "月度", "月初", "月末", "月享"}) {
 		return "monthly"
 	}
 	if containsAny(text, []string{"每周", "周周", "周一", "周二", "周三", "周四", "周五", "周六", "周日", "星期"}) {
@@ -786,7 +790,8 @@ func cardLabel(c model.CardAccount) string {
 func regionMatchesCard(regions []string, c model.CardAccount) bool {
 	city := canonicalRegion(c.Region)
 	province := canonicalRegion(c.Province)
-	if province == "" {
+	if province == "" || province == city && CityToProvince[city] != "" {
+		// Older forms copied the city into an empty province field.
 		province = CityToProvince[city]
 	}
 	for _, r := range regions {
@@ -1225,6 +1230,17 @@ type ChatBlock struct {
 	Text   string
 }
 
+var deadlineLinePrefix = regexp.MustCompile("^" + deadlinePrefix.String())
+
+func chatHeader(line string) []string {
+	m := wechatHeaderRe.FindStringSubmatch(line)
+	if m != nil && deadlinePrefix.MatchString(m[1]) {
+		// A line such as “截止 18:00” is message content.
+		return nil
+	}
+	return m
+}
+
 // SplitChatPaste splits pasted WeChat / Qinfeng chat records into candidate blocks.
 func SplitChatPaste(rawText string) []ChatBlock {
 	text := strings.TrimSpace(strings.ReplaceAll(rawText, "\r\n", "\n"))
@@ -1234,7 +1250,7 @@ func SplitChatPaste(rawText string) []ChatBlock {
 	lines := strings.Split(text, "\n")
 	hasWechatHeaders := false
 	for _, line := range lines {
-		if wechatHeaderRe.MatchString(strings.TrimSpace(line)) {
+		if chatHeader(strings.TrimSpace(line)) != nil {
 			hasWechatHeaders = true
 			break
 		}
@@ -1247,7 +1263,7 @@ func SplitChatPaste(rawText string) []ChatBlock {
 		var buf []string
 		for _, line := range lines {
 			stripped := strings.TrimSpace(line)
-			if m := wechatHeaderRe.FindStringSubmatch(stripped); m != nil {
+			if m := chatHeader(stripped); m != nil {
 				if len(buf) > 0 {
 					msg := strings.TrimSpace(strings.Join(buf, "\n"))
 					if msg != "" && !retractOrEmojiRe.MatchString(msg) {
@@ -1299,6 +1315,11 @@ func SplitChatPaste(rawText string) []ChatBlock {
 	}
 	if len(nonEmpty) > 1 && allShort {
 		for _, ln := range nonEmpty {
+			clock := deadlineClockRe.FindString(ln)
+			if len(blocks) > 0 && clock != "" && deadlineLinePrefix.MatchString(strings.TrimSpace(strings.TrimSuffix(ln, clock))) {
+				blocks[len(blocks)-1].Text += "\n" + ln
+				continue
+			}
 			blocks = append(blocks, ChatBlock{Sender: "群主", Time: "", Text: ln})
 		}
 	} else if len(nonEmpty) > 0 {
@@ -1366,10 +1387,15 @@ func EnhanceWithContext(ctx context.Context, item model.PromoItem, profile model
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil || len(apiResp.Choices) == 0 {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&apiResp); err != nil || len(apiResp.Choices) == 0 {
 		return item
 	}
-	m := jsonObjectRe.FindString(apiResp.Choices[0].Message.Content)
+	return applyRefinement(item, profile, apiResp.Choices[0].Message.Content)
+}
+
+// An optional refinement cannot supply a missing card or bypass local rules.
+func applyRefinement(item model.PromoItem, profile model.UserProfile, content string) model.PromoItem {
+	m := jsonObjectRe.FindString(content)
 	if m == "" {
 		return item
 	}
@@ -1384,8 +1410,15 @@ func EnhanceWithContext(ctx context.Context, item model.PromoItem, profile model
 	if err := json.Unmarshal([]byte(m), &parsed); err != nil {
 		return item
 	}
-	if parsed.Verdict == "matched" || parsed.Verdict == "maybe" || parsed.Verdict == "filtered" {
-		item.Verdict = parsed.Verdict
+	if item.Verdict != "unheld" && item.Verdict != "filtered" {
+		switch parsed.Verdict {
+		case "matched":
+			if len(item.Warnings) == 0 {
+				item.Verdict = "matched"
+			}
+		case "maybe", "filtered":
+			item.Verdict = parsed.Verdict
+		}
 	}
 	if parsed.Score >= 1 && parsed.Score <= 5 {
 		item.Score = parsed.Score
@@ -1393,7 +1426,7 @@ func EnhanceWithContext(ctx context.Context, item model.PromoItem, profile model
 	if parsed.Recurrence == "monthly" || parsed.Recurrence == "weekly" || parsed.Recurrence == "daily" || parsed.Recurrence == "flash" {
 		item.Recurrence = parsed.Recurrence
 	}
-	if parsed.EstimatedAmount != nil {
+	if parsed.EstimatedAmount != nil && *parsed.EstimatedAmount >= 0 && *parsed.EstimatedAmount <= 1e6 {
 		v := *parsed.EstimatedAmount
 		item.EstimatedAmount = &v
 	}
@@ -1403,7 +1436,19 @@ func EnhanceWithContext(ctx context.Context, item model.PromoItem, profile model
 	if parsed.Reason != "" {
 		item.Reasons = append(item.Reasons, "AI精筛: "+parsed.Reason)
 	}
-	// silence unused import if unicode is not needed
-	_ = unicode.IsDigit
+	if item.EstimatedAmount != nil && *item.EstimatedAmount < profile.MinAmount {
+		item.Verdict = "filtered"
+		item.Reasons = append(item.Reasons, "精筛金额低于最低金额")
+	}
+	switch item.Verdict {
+	case "filtered":
+		item.Score = 1
+		item.UnheldReasonTag = ""
+		item.MatchedCards = []string{}
+	case "unheld":
+		item.Score = 2
+	}
+	item.Category, item.SubTags = ClassifyCategory(item.Title+" "+item.Body, item.Verdict, item.DetectedBanks, item.DetectedPlatforms)
+	item.DedupKey = BuildDedupKey(item.DetectedBanks, item.DetectedPlatforms, item.DetectedRegions, item.EstimatedAmount, item.Title)
 	return item
 }

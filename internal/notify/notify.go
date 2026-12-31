@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -125,7 +126,9 @@ func SendWindowsToast(title, message string) {
 	)
 	cmd := exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", psScript)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	_ = cmd.Start()
+	if cmd.Start() == nil {
+		go func() { _ = cmd.Wait() }()
+	}
 }
 
 func postJSON(cli *http.Client, endpoint string, payload any) (int, []byte, error) {
@@ -137,10 +140,47 @@ func postJSON(cli *http.Client, endpoint string, payload any) (int, []byte, erro
 	if err != nil {
 		return 0, nil, err
 	}
+	return readResponse(resp)
+}
+
+func readResponse(resp *http.Response) (int, []byte, error) {
 	defer resp.Body.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(resp.Body)
-	return resp.StatusCode, buf.Bytes(), nil
+	const maxResponse = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(raw) > maxResponse {
+		return 0, nil, fmt.Errorf("读取推送响应失败")
+	}
+	return resp.StatusCode, raw, nil
+}
+
+// Providers report application failures in successful HTTP responses.
+// Pointers distinguish a zero success code from a missing field.
+func deliveryResult(channel string, status int, body []byte) map[string]any {
+	var result struct {
+		Code       *int `json:"code"`
+		ErrCode    *int `json:"errcode"`
+		StatusCode *int `json:"StatusCode"`
+	}
+	ok := false
+	if status == http.StatusOK && json.Unmarshal(body, &result) == nil {
+		switch channel {
+		case "wxpusher":
+			ok = result.Code != nil && *result.Code == 1000
+		case "pushplus":
+			ok = result.Code != nil && *result.Code == 200
+		case "serverchan":
+			ok = result.Code != nil && *result.Code == 0
+		case "wecom", "dingtalk":
+			ok = result.ErrCode != nil && *result.ErrCode == 0
+		case "feishu":
+			code := result.Code
+			if code == nil {
+				code = result.StatusCode
+			}
+			ok = code != nil && *code == 0
+		}
+	}
+	return map[string]any{"ok": ok, "channel": channel, "status": status}
 }
 
 // PushNotification dispatches a notification through the configured external channel or desktop toast.
@@ -194,19 +234,7 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		var data map[string]any
-		_ = json.Unmarshal(respBytes, &data)
-		codeVal, _ := data["code"].(float64)
-		ok := status == http.StatusOK && int(codeVal) == 1000
-		var reason any = nil
-		if !ok {
-			if msg, _ := data["msg"].(string); msg != "" {
-				reason = msg
-			} else {
-				reason = fmt.Sprintf("HTTP %d", status)
-			}
-		}
-		return map[string]any{"ok": ok, "status": status, "channel": "wxpusher", "reason": reason}
+		return deliveryResult(cfg.Channel, status, respBytes)
 
 	case "serverchan":
 		target := key
@@ -217,11 +245,14 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		_ = resp.Body.Close()
-		return map[string]any{"ok": resp.StatusCode == http.StatusOK, "status": resp.StatusCode, "channel": "serverchan"}
+		status, raw, err := readResponse(resp)
+		if err != nil {
+			return map[string]any{"ok": false, "reason": "读取推送响应失败"}
+		}
+		return deliveryResult(cfg.Channel, status, raw)
 
 	case "pushplus":
-		status, _, err := postJSON(cli, "https://www.pushplus.plus/send", map[string]any{
+		status, raw, err := postJSON(cli, "https://www.pushplus.plus/send", map[string]any{
 			"token":    key,
 			"title":    title,
 			"content":  body,
@@ -230,20 +261,20 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		return map[string]any{"ok": status == http.StatusOK, "status": status, "channel": "pushplus"}
+		return deliveryResult(cfg.Channel, status, raw)
 
 	case "feishu":
-		status, _, err := postJSON(cli, key, map[string]any{
+		status, raw, err := postJSON(cli, key, map[string]any{
 			"msg_type": "text",
 			"content":  map[string]string{"text": title + "\n\n" + body},
 		})
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		return map[string]any{"ok": status == http.StatusOK, "status": status, "channel": "feishu"}
+		return deliveryResult(cfg.Channel, status, raw)
 
 	case "dingtalk":
-		status, _, err := postJSON(cli, key, map[string]any{
+		status, raw, err := postJSON(cli, key, map[string]any{
 			"msgtype": "markdown",
 			"markdown": map[string]string{
 				"title": title,
@@ -253,10 +284,10 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		return map[string]any{"ok": status == http.StatusOK, "status": status, "channel": "dingtalk"}
+		return deliveryResult(cfg.Channel, status, raw)
 
 	case "wecom":
-		status, _, err := postJSON(cli, key, map[string]any{
+		status, raw, err := postJSON(cli, key, map[string]any{
 			"msgtype": "markdown",
 			"markdown": map[string]string{
 				"content": fmt.Sprintf("### %s\n%s", title, body),
@@ -265,7 +296,7 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 		if err != nil {
 			return map[string]any{"ok": false, "reason": "推送请求失败，请检查配置"}
 		}
-		return map[string]any{"ok": status == http.StatusOK, "status": status, "channel": "wecom"}
+		return deliveryResult(cfg.Channel, status, raw)
 	}
 
 	return map[string]any{"ok": false, "reason": "未知推送通道: " + cfg.Channel}
@@ -275,7 +306,11 @@ func PushNotification(cfg model.NotifyConfig, title, body string) map[string]any
 func NotifyMatchedItems(cfg model.NotifyConfig, items []model.PromoItem) int {
 	var eligibleIdxs []int
 	var eligible []model.PromoItem
+	now := time.Now()
 	for i, it := range items {
+		if deadline, err := time.Parse(time.RFC3339, it.ExpiresAt); err == nil && !deadline.After(now) {
+			continue
+		}
 		if !it.Pushed && it.Verdict == "matched" &&
 			(it.EstimatedAmount == nil || *it.EstimatedAmount >= cfg.MinPushAmount) {
 			eligibleIdxs = append(eligibleIdxs, i)
@@ -287,7 +322,7 @@ func NotifyMatchedItems(cfg model.NotifyConfig, items []model.PromoItem) int {
 	}
 	title, body := FormatPromoMarkdown(eligible)
 	res := PushNotification(cfg, title, body)
-	if cfg.DesktopToast && cfg.Channel != "none" && cfg.Enabled {
+	if cfg.DesktopToast && cfg.Channel != "none" && cfg.Enabled && strings.TrimSpace(cfg.EndpointOrKey) != "" {
 		SendWindowsToast(title, body)
 	}
 	if ok, _ := res["ok"].(bool); ok {

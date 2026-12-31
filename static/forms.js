@@ -229,7 +229,7 @@ function readProfile(p) {
       throw new Error("请填写每张卡的银行和开户地区");
     }
     return { id: row.dataset.cardId, bank: field("bank"), region: field("region"),
-      province: field("province") || field("region"), tier: field("tier"), note: field("note") };
+      province: field("province"), tier: field("tier"), note: field("note") };
   });
   return {
     device: $("profDevice").value, living_regions: csv("profLivingRegions"), platforms: csv("profPlatforms"),

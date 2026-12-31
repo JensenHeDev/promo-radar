@@ -232,10 +232,10 @@ function connectEvents() {
     return;
   }
   const events = new EventSource("/api/events");
-  let opened = false;
   events.onopen = () => {
-    if (opened || !state.online) scheduleRefresh();
-    opened = true;
+    // The first dashboard request may predate the server-side subscription.
+    // Reconcile that gap on initial connection as well as on reconnect.
+    scheduleRefresh();
     state.online = true;
     renderScan();
     renderNotice();
@@ -494,7 +494,8 @@ async function submitSheet(form) {
           const result = await api("/api/ingest", "POST", data);
           $("ingestTextarea").value = "";
           $("ingestResultBox").textContent = `解析 ${result.parsed_blocks} 条，新增 ${result.added_count} 条，匹配或待核实 ${numeric(result.matched) + numeric(result.maybe)} 条，过滤 ${result.filtered} 条，跳过重复 ${result.skipped_dup} 条。`;
-          toast("导入完成");
+          const warnings = list(result.warnings);
+          toast(warnings.length ? "已导入，" + warnings.join("，") : "导入完成", !!warnings.length);
           break;
         }
       }
@@ -529,9 +530,10 @@ async function scheduleChange(select) {
   select.disabled = true;
   try {
     await mutate("schedule", async () => {
+      const scanAtStart = scanVersion;
       const result = await api("/api/schedule", "POST", { interval_minutes: value });
       state.db.profile.scan_interval_minutes = value;
-      if (result.scan_info) state.scan = result.scan_info;
+      if (result.scan_info && scanAtStart === scanVersion) state.scan = result.scan_info;
       toast(value ? `已设为每 ${value} 分钟扫描` : "自动扫描已暂停");
     });
   } catch (e) {
@@ -645,7 +647,8 @@ async function dispatch(button) {
         Object.assign(item, updated);
         repaintItem(item);
       }
-      toast(`已获取 ${result.images_count ?? item.images.length} 张图片`);
+      if (result.enriched === false) toast("未获取到新内容，可稍后重试");
+      else toast(result.new_images ? `已补全详情，新增 ${result.new_images} 张图片` : "已更新详情");
     });
     case "promote": {
       const item = itemById(value);

@@ -13,7 +13,7 @@ import (
 
 func TestItemCacheIsolatedAndInvalidated(t *testing.T) {
 	s := tempStore(t)
-	const first = `[{"id":"a","images":["a"],"also_seen":["b"],"reasons":["c"],"warnings":["d"],"matched_cards":["e"],"detected_banks":["f"],"detected_platforms":["g"],"detected_regions":["h"],"sub_tags":["i"],"estimated_amount":5}]`
+	const first = `[{"id":"a","images":["a"],"also_seen":["b"],"also_seen_ids":["j"],"reasons":["c"],"warnings":["d"],"matched_cards":["e"],"detected_banks":["f"],"detected_platforms":["g"],"detected_regions":["h"],"sub_tags":["i"],"estimated_amount":5}]`
 	putJSON(t, s.ItemsFile, first)
 	want := decodeFixture[[]model.PromoItem](t, first)
 	want[0].Normalize()
@@ -25,7 +25,7 @@ func TestItemCacheIsolatedAndInvalidated(t *testing.T) {
 		it := &got[0]
 		it.ID = "mutated"
 		*it.EstimatedAmount = 99
-		for _, field := range [][]string{it.Images, it.AlsoSeen, it.Reasons, it.Warnings, it.MatchedCards, it.DetectedBanks, it.DetectedPlatforms, it.DetectedRegions, it.SubTags} {
+		for _, field := range [][]string{it.Images, it.AlsoSeen, it.AlsoSeenIDs, it.Reasons, it.Warnings, it.MatchedCards, it.DetectedBanks, it.DetectedPlatforms, it.DetectedRegions, it.SubTags} {
 			field[0] = "mutated"
 		}
 	}
@@ -69,6 +69,28 @@ func TestColdCacheDetectsReplacement(t *testing.T) {
 	}
 }
 
+func TestCacheDetectsReplacementImmediatelyAfterSave(t *testing.T) {
+	s := tempStore(t)
+	if _, err := s.SaveItems([]model.PromoItem{{ID: "old"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(s.ItemsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := strings.Replace(fileText(t, s.ItemsFile), `"old"`, `"new"`, 1)
+	if err := replaceFile(s.ItemsFile, []byte(next)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(s.ItemsFile, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.LoadItemsReadOnly()
+	if err != nil || len(rows) != 1 || rows[0].ID != "new" {
+		t.Fatal("first read after save returned the replaced file")
+	}
+}
+
 func TestItemsRetainFullHistoryAndPreviousVersion(t *testing.T) {
 	s := tempStore(t)
 	rows := make([]model.PromoItem, 2017)
@@ -98,6 +120,39 @@ func TestItemsRetainFullHistoryAndPreviousVersion(t *testing.T) {
 	if _, err = s.SaveItems(fresh, 0); err != nil || fileText(t, s.ItemsFile+".bak") != before {
 		t.Error("identical save displaced last distinct backup")
 	}
+}
+
+func TestDashboardReadsOneCommit(t *testing.T) {
+	s := tempStore(t)
+	if _, err := s.LoadDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	group.Go(func() {
+		p := DefaultProfile()
+		for i := 1; i <= 15; i++ {
+			p.MinAmount = float64(i)
+			if err := s.SaveProfileAndItems(p, []model.PromoItem{{ID: "sample", Score: i}}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	for range 30 {
+		snap, err := s.LoadDashboard()
+		if err != nil {
+			t.Error(err)
+			break
+		}
+		if len(snap.Items) == 0 && snap.Profile.MinAmount == 0 {
+			continue
+		}
+		if len(snap.Items) != 1 || float64(snap.Items[0].Score) != snap.Profile.MinAmount {
+			t.Error("read across two commits")
+			break
+		}
+	}
+	group.Wait()
 }
 
 func TestConcurrentStoreSnapshots(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"promo-radar/internal/filter"
 	"promo-radar/internal/model"
 )
 
@@ -65,6 +66,16 @@ func appendImages(existing, extra []string) []string {
 // Merge never coalesces existing rows with each other. It retains stable IDs,
 // local markers and claim references, enriching the existing row on a duplicate.
 func Merge(history, incoming []model.PromoItem) (merged, added []model.PromoItem, changed bool) {
+	return merge(history, incoming, nil)
+}
+
+// MergeWithProfile applies the current wallet when a duplicate supplies
+// missing detail. Plain Merge preserves classifications supplied by callers.
+func MergeWithProfile(history, incoming []model.PromoItem, profile model.UserProfile) (merged, added []model.PromoItem, changed bool) {
+	return merge(history, incoming, &profile)
+}
+
+func merge(history, incoming []model.PromoItem, profile *model.UserProfile) (merged, added []model.PromoItem, changed bool) {
 	ids := make(map[string]*model.PromoItem, len(history))
 	groups := map[string][]*model.PromoItem{}
 	added = make([]model.PromoItem, 0, len(incoming))
@@ -75,6 +86,11 @@ func Merge(history, incoming []model.PromoItem) (merged, added []model.PromoItem
 	for i := range history {
 		it := &history[i]
 		ids[it.ID] = it
+		for _, id := range it.AlsoSeenIDs {
+			if ids[id] == nil {
+				ids[id] = it
+			}
+		}
 		k := bucket(*it)
 		if keys[k] {
 			groups[k] = append(groups[k], it)
@@ -104,6 +120,12 @@ func Merge(history, incoming []model.PromoItem) (merged, added []model.PromoItem
 			}
 			ids[it.ID] = match
 		}
+		// Only persist stable source thread IDs. Each manual import has a
+		// random ID and should not grow an unbounded alias list on replay.
+		if it.TID != "" && it.ID == it.Source+"_"+it.TID && it.ID != match.ID && !slices.Contains(match.AlsoSeenIDs, it.ID) {
+			match.AlsoSeenIDs = append(match.AlsoSeenIDs, it.ID)
+			changed = true
+		}
 		for _, label := range slices.Concat([]string{it.SourceLabel}, it.AlsoSeen) {
 			if label != "" && label != match.SourceLabel && !slices.Contains(match.AlsoSeen, label) {
 				match.AlsoSeen = append(match.AlsoSeen, label)
@@ -116,6 +138,13 @@ func Merge(history, incoming []model.PromoItem) (merged, added []model.PromoItem
 		}
 		if (match.Body == "" || match.Body == match.Title) && it.Body != "" && it.Body != it.Title && it.Body != match.Body {
 			match.Body = it.Body
+			// New details can add restrictions missing from the headline.
+			if profile != nil {
+				*match = filter.Reevaluate(*match, *profile)
+				if it.SuggestedPath != "" {
+					match.SuggestedPath = it.SuggestedPath
+				}
+			}
 			changed = true
 		}
 		if match.SuggestedPath == "" && it.SuggestedPath != "" {

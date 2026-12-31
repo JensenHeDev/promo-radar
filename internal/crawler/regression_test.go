@@ -161,6 +161,37 @@ func TestMergeStableIdentityAndEnrichment(t *testing.T) {
 	}
 }
 
+func TestEnrichmentPreservesConcurrentDetails(t *testing.T) {
+	before := testOffer("a")
+	latest := before
+	latest.Read = true
+	latest.Body = "新正文"
+	latest.Images = []string{"from-scan"}
+	if changed, _ := ApplyEnrichment(&latest, before, before, model.UserProfile{}); changed || latest.Body != "新正文" {
+		t.Fatal("unsuccessful fetch erased a concurrent change")
+	}
+	next := before
+	next.Body = "另一个版本"
+	next.Images = []string{"from-detail", "from-scan"}
+	changed, added := ApplyEnrichment(&latest, before, next, model.UserProfile{})
+	if !changed || added != 1 || !latest.Read || latest.Body != "新正文" || !slices.Equal(latest.Images, []string{"from-scan", "from-detail"}) {
+		t.Fatal("concurrent enrichment lost data")
+	}
+}
+
+func TestMergedBodyRechecksEligibility(t *testing.T) {
+	primary := testOffer("a")
+	primary.Read = true
+	primary.Verdict = "matched"
+	other := testOffer("b")
+	other.Source = "second"
+	other.Body = "仅限信用卡"
+	rows, added, changed := MergeWithProfile([]model.PromoItem{primary}, []model.PromoItem{other}, model.UserProfile{Cards: []model.CardAccount{{Bank: "工行", Region: "广州", Tier: "二类"}}})
+	if !changed || len(added) != 0 || !rows[0].Read || rows[0].Verdict != "maybe" || len(rows[0].MatchedCards) != 0 {
+		t.Fatal("merged details did not apply the card restriction")
+	}
+}
+
 func TestMergeSameHeadlineDifferentTerms(t *testing.T) {
 	a, b := testOffer("a"), testOffer("b")
 	a.Title, b.Title = "工行周末到店消费优惠", "工行周末到店消费优惠"

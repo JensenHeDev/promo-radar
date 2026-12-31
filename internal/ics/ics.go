@@ -15,6 +15,7 @@ func icsEscape(text string) string {
 		";", "\\;",
 		",", "\\,",
 		"\r\n", "\\n",
+		"\r", "\\n",
 		"\n", "\\n",
 	)
 	return r.Replace(text)
@@ -23,25 +24,18 @@ func icsEscape(text string) string {
 func nextOccurrenceDate(b model.RecurringBenefit, now time.Time) time.Time {
 	loc := now.Location()
 	if b.Cycle == "monthly" {
+		// BYMONTHDAY skips months without the requested day. DTSTART must
+		// follow the same rule, including across February and year end.
 		day := 1
 		if b.ReminderDayOfMonth != nil {
-			day = *b.ReminderDayOfMonth
+			day = max(1, min(31, *b.ReminderDayOfMonth))
 		}
-		if day < 1 {
-			day = 1
-		}
-		if day > 28 {
-			day = 28
-		}
-		candidate := time.Date(now.Year(), now.Month(), day, 9, 55, 0, 0, loc)
-		if candidate.Before(now) {
-			if now.Month() == time.December {
-				candidate = time.Date(now.Year()+1, time.January, day, 9, 55, 0, 0, loc)
-			} else {
-				candidate = time.Date(now.Year(), now.Month()+1, day, 9, 55, 0, 0, loc)
+		for month := now.Month(); ; month++ {
+			candidate := time.Date(now.Year(), month, day, 9, 55, 0, 0, loc)
+			if candidate.Day() == day && !candidate.Before(now) {
+				return candidate
 			}
 		}
-		return candidate
 	}
 	if b.Cycle == "weekly" {
 		wdMap := map[string]time.Weekday{
@@ -78,7 +72,8 @@ func nextOccurrenceDate(b model.RecurringBenefit, now time.Time) time.Time {
 
 // GenerateICS builds an iCalendar (.ics) feed for active recurring benefits.
 func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
-	dtstamp := now.Format("20060102T150405")
+	dtstamp := now.UTC().Format("20060102T150405Z")
+	now = now.In(time.FixedZone("Asia/Shanghai", 8*60*60))
 	lines := []string{
 		"BEGIN:VCALENDAR",
 		"VERSION:2.0",
@@ -98,17 +93,7 @@ func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
 		var rrule string
 		switch b.Cycle {
 		case "monthly":
-			day := 1
-			if b.ReminderDayOfMonth != nil {
-				day = *b.ReminderDayOfMonth
-			}
-			if day < 1 {
-				day = 1
-			}
-			if day > 28 {
-				day = 28
-			}
-			rrule = fmt.Sprintf("FREQ=MONTHLY;BYMONTHDAY=%d", day)
+			rrule = fmt.Sprintf("FREQ=MONTHLY;BYMONTHDAY=%d", start.Day())
 		case "weekly":
 			byday := "FR"
 			if b.ReminderWeekday != nil && *b.ReminderWeekday != "" {
@@ -142,7 +127,7 @@ func GenerateICS(benefits []model.RecurringBenefit, now time.Time) string {
 
 		lines = append(lines,
 			"BEGIN:VEVENT",
-			fmt.Sprintf("UID:%s@promo-radar.local", b.ID),
+			fmt.Sprintf("UID:%s@promo-radar.local", icsEscape(b.ID)),
 			"DTSTAMP:"+dtstamp,
 			"DTSTART;TZID=Asia/Shanghai:"+start.Format("20060102T150405"),
 			"DTEND;TZID=Asia/Shanghai:"+end.Format("20060102T150405"),

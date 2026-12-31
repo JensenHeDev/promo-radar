@@ -23,6 +23,67 @@ func mockPage(code int, body string) *http.Response {
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 
+func TestPageTimeoutRetainsCollectedHeadlines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const base = "https://mock.invalid/"
+		f := forum{name: "fixture", base: base, boards: []boardDef{{"board", "示例", base}}, page: QFPageURL, list: func(string) []BoardThread {
+			return []BoardThread{{TID: "2", Title: "招行立减5元", URL: base + "post/2"}}
+		}}
+		calls := 0
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return mockPage(200, "ok"), nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result := f.scan(ctx, client, model.UserProfile{}, []model.PromoItem{{ID: "board_1", Source: "board"}})
+		if calls != 2 || len(result.Errors) == 0 || len(result.NewItems) != 1 || result.NewItems[0].ID != "board_2" {
+			t.Fatal("timeout of a later page lost completed work or started further requests")
+		}
+	})
+}
+
+func TestScanMixedPageAndMergedHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const base = "https://mock.invalid/"
+		f := forum{name: "mock", base: base, boards: []boardDef{{"board", "示例", base}},
+			page: QFPageURL, list: func(page string) []BoardThread {
+				switch page {
+				case "":
+					return []BoardThread{{TID: "1", Title: "旧帖"}, {TID: "2", Title: "新帖"}, {TID: "2", Title: "重复"}}
+				case "2":
+					return []BoardThread{{TID: "3", Title: "第二页"}, {TID: "4", Title: "旧帖"}}
+				default:
+					return nil
+				}
+			}}
+		cli := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return mockPage(200, r.URL.Query().Get("page")), nil
+		})}
+		old := []model.PromoItem{{ID: "board_1", Source: "board"}, {ID: "board_4", Source: "board"}}
+		result := f.scan(t.Context(), cli, model.UserProfile{}, old)
+		if len(result.NewItems) != 2 || result.NewItems[1].ID != "board_3" {
+			t.Error("duplicate or pinned post stopped pagination")
+		}
+
+		a, b := testOffer("primary"), testOffer("board_2")
+		b.Source, b.TID, b.SourceLabel = "board", "2", "乙"
+		rows, _, _ := Merge([]model.PromoItem{a}, []model.PromoItem{b})
+		b.FetchedAt = "2027-01-01 00:00:01"
+		if _, added, _ := Merge(rows, []model.PromoItem{b}); len(added) != 0 {
+			t.Error("merged thread reappeared on the following day")
+		}
+		result = f.scan(t.Context(), cli, model.UserProfile{}, append(old, rows...))
+		if len(result.NewItems) != 0 {
+			t.Error("merged thread fetched again")
+		}
+	})
+}
+
 func TestFetchRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -19,6 +19,7 @@ func cloneItems(src []model.PromoItem) []model.PromoItem {
 		v := &dst[i]
 		v.Images = slices.Clone(v.Images)
 		v.AlsoSeen = slices.Clone(v.AlsoSeen)
+		v.AlsoSeenIDs = slices.Clone(v.AlsoSeenIDs)
 		v.Reasons = slices.Clone(v.Reasons)
 		v.Warnings = slices.Clone(v.Warnings)
 		v.MatchedCards = slices.Clone(v.MatchedCards)
@@ -108,10 +109,11 @@ func retainFields(old, next []byte, kind any) ([]byte, error) {
 				return nil, errInvalidData
 			}
 			if items {
-				// These three omitempty keys may have been intentionally cleared.
+				// These omitempty keys may have been intentionally cleared.
 				delete(v, "read")
 				delete(v, "expires_at")
 				delete(v, "also_seen")
+				delete(v, "also_seen_ids")
 			}
 			key := recordKey(v)
 			if _, ambiguous := index[key]; ambiguous {

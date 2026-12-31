@@ -1,13 +1,58 @@
 package notify
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"promo-radar/internal/filter"
 	"promo-radar/internal/model"
 	"promo-radar/internal/storage"
 )
+
+func TestDeliveryResultChecksProviderCodes(t *testing.T) {
+	for channel, success := range map[string]string{
+		"wxpusher": `{"code":1000}`, "feishu": `{"StatusCode":0}`, "serverchan": `{"code":0}`,
+		"pushplus": `{"code":200}`, "wecom": `{"errcode":0}`, "dingtalk": `{"errcode":0}`,
+	} {
+		if deliveryResult(channel, 200, []byte(success))["ok"] != true || deliveryResult(channel, 500, []byte(success))["ok"] != false {
+			t.Errorf("incorrect acceptance for %s", channel)
+		}
+		for _, body := range []string{"", "{}", "invalid", `{"errcode":1,"code":1,"StatusCode":1}`} {
+			if deliveryResult(channel, 200, []byte(body))["ok"] != false {
+				t.Errorf("invalid response accepted for %s", channel)
+			}
+		}
+	}
+}
+
+func TestNotifyOnlyAcknowledgedCurrentItems(t *testing.T) {
+	var calls atomic.Int32
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"errcode":12}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer mock.Close()
+	cfg := model.NotifyConfig{Enabled: true, Channel: "wecom", EndpointOrKey: mock.URL}
+	rows := []model.PromoItem{
+		{ID: "expired", Verdict: "matched", ExpiresAt: "2020-01-01T12:00:00Z"},
+		{ID: "new", Verdict: "matched"},
+	}
+	if NotifyMatchedItems(cfg, rows) != 0 || rows[0].Pushed || rows[1].Pushed {
+		t.Error("rejection counted as delivered")
+	}
+	if NotifyMatchedItems(cfg, rows) != 1 || rows[0].Pushed || !rows[1].Pushed {
+		t.Error("expected only current item to be pushed")
+	}
+	if NotifyMatchedItems(cfg, rows) != 0 || calls.Load() != 2 {
+		t.Error("expired or delivered item retried")
+	}
+}
 
 func TestUnifiedPushTitleFormat(t *testing.T) {
 	prof := storage.DefaultProfile()

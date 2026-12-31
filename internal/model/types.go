@@ -113,6 +113,7 @@ type PromoItem struct {
 	ExpiresAt           string   `json:"expires_at,omitempty"`
 	Read                bool     `json:"read,omitempty"`
 	AlsoSeen            []string `json:"also_seen,omitempty"`
+	AlsoSeenIDs         []string `json:"also_seen_ids,omitempty"`
 }
 
 // Normalize ensures non-nil slices and default strings on PromoItem.
@@ -180,6 +181,7 @@ type RecurringBenefit struct {
 	LastVerified       string   `json:"last_verified"`
 	ClaimedPeriods     []string `json:"claimed_periods"`
 	SourceURL          string   `json:"source_url"`
+	SourceItemID       string   `json:"source_item_id,omitempty"`
 }
 
 // Normalize ensures non-nil slices and default values on RecurringBenefit.

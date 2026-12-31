@@ -17,8 +17,9 @@
 ## 联调约定
 
 - `GET /api/dashboard` 提供服务端当天、周期标识、只读状态和当前数据。客户端以服务端日期划分周期，按领取记录的记账日期汇总收益。
-- `GET /api/events` 首帧为 `scan`，后续 `scan` 更新进度，`changed` 提示客户端重新获取数据。慢客户端可能收到合并后的事件。断线重连时应重新读取仪表盘。
+- `GET /api/events` 首帧为 `scan`，后续 `scan` 更新进度，`changed` 提示客户端重新获取数据。慢客户端可能收到合并后的事件。首次订阅和断线重连时都要重新读取仪表盘，补齐订阅建立前的变更。
 - `PUT /api/items/{item_id}/read` 更新已读状态，`POST /api/recurring/{benefit_id}/toggle-claim` 切换当期打卡，`GET /api/recurring/export.ics` 导出日历。写入失败时以服务端结果为准。
+- 仪表盘通过 `LoadDashboard()` 获取一致快照。线报切片复用只读缓存，修改前请用 `LoadItems()` 取得独立副本。卡包或打卡活动与线报联动写入时，第二个文件写入失败会尝试恢复第一个文件的原始内容。进程崩溃或断电时仍需检查主文件和备份。
 - 原始来源和图片地址只接受 HTTP 或 HTTPS。渲染外部内容时保留转义，避免将用户配置写入浏览器持久存储。
 
 ## 提交前检查
@@ -29,7 +30,7 @@
 
 ```powershell
 go test -count=1 -shuffle=on ./...
-go test -count=5 -cpu=1,4 -run '^TestRelay' ./internal/server
+go test -count=5 '-cpu=1,4' -run '^TestRelay' ./internal/server
 go test -race ./internal/...
 ```
 

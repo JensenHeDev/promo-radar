@@ -367,6 +367,45 @@ await test("刷新失败保留列表，表单错误可聚焦，扫描间隔写�
   assert.ok(ui.sheet.open && !ui.state.modal.saving);
 });
 
+await test("首次订阅与断线重连都补读订阅前的变更，编辑期间仅排队", async () => {
+  const ui = await boot();
+  ui.mock.reply = () => response({today, items:[{id:"after-open"}]});
+  ui.stream.onopen();
+  ui.fire(180);
+  await tick();
+  assert.deepEqual(ids(ui.state.db.items), ["after-open"]);
+  await ui.dispatch(ui.button("filters"));
+  ui.stream.onerror();
+  ui.stream.onopen();
+  ui.fire(180);
+  assert.equal(ui.requests.length, 1);
+  ui.closeSheet();
+  await tick();
+  assert.equal(ui.requests.length, 2);
+});
+
+await test("补抓无更新时不能把已有图片当作本次新增", async () => {
+  const item = {id:"a", title:"模拟", images:["https://example.invalid/old"]};
+  const ui = await boot({items:[item]});
+  ui.mock.reply = () => response({item,images_count:1,enriched:false,new_images:0});
+  await ui.dispatch(ui.button("enrich","a",true));
+  assert.match(ui.node("toast").textContent, /未获取到新内容/);
+});
+
+await test("保存间隔时迟到的响应不能覆盖较新的实时扫描状态", async () => {
+  const ui = await boot();
+  let finish;
+  ui.mock.reply = () => new Promise(resolve => {finish=resolve});
+  const select = ui.node("quickIntervalSelect");
+  select.value = "15";
+  const pending = ui.scheduleChange(select);
+  ui.stream.emit("scan", {data:JSON.stringify({stage:"抓取中",running:true})});
+  finish(response({scan_info:{stage:"抓取完成",running:false}}));
+  await pending;
+  assert.equal(ui.state.scan.running,true);
+  assert.equal(ui.state.db.profile.scan_interval_minutes,15);
+});
+
 await test("内联脚本语法、页面入口、主题、引用策略和设置选项", () => {
   const html = read("index.html");
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

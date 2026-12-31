@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,7 +28,6 @@ type Store struct {
 	CronStatusFile string
 	CronLogFile    string
 	mu             sync.Mutex
-	dirsReady      bool
 	itemCache      []model.PromoItem
 	itemStat       os.FileInfo
 }
@@ -51,16 +51,12 @@ func New(baseDir string) *Store {
 
 // EnsureDirs creates data/ and inbox/ if missing.
 func (s *Store) EnsureDirs() error {
-	if s.dirsReady {
-		return nil
-	}
 	if err := os.MkdirAll(s.DataDir, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.InboxDir, 0o755); err != nil {
 		return err
 	}
-	s.dirsReady = true
 	return nil
 }
 
@@ -157,7 +153,7 @@ func DefaultProfile() model.UserProfile {
 			Channel:       "none",
 			EndpointOrKey: "",
 			MinPushAmount: 5.0,
-			DesktopToast:  true,
+			DesktopToast:  false,
 		},
 		LLM: model.LlmConfig{
 			Enabled: false,
@@ -182,10 +178,43 @@ func DefaultRecurring() []model.RecurringBenefit {
 	return []model.RecurringBenefit{}
 }
 
+// DashboardSnapshot holds a consistent view across related files. Items
+// aliases the immutable cached snapshot. The other fields are caller-owned.
+type DashboardSnapshot struct {
+	Profile   model.UserProfile
+	Items     []model.PromoItem
+	Recurring []model.RecurringBenefit
+	Claims    []model.ClaimRecord
+}
+
+func (s *Store) LoadDashboard() (DashboardSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var snapshot DashboardSnapshot
+	var err error
+	if snapshot.Profile, err = s.loadProfileLocked(); err != nil {
+		return DashboardSnapshot{}, err
+	}
+	if snapshot.Items, err = s.loadItemsLocked(); err != nil {
+		return DashboardSnapshot{}, err
+	}
+	if snapshot.Recurring, err = s.loadRecurringLocked(); err != nil {
+		return DashboardSnapshot{}, err
+	}
+	if snapshot.Claims, err = s.loadClaimsLocked(); err != nil {
+		return DashboardSnapshot{}, err
+	}
+	return snapshot, nil
+}
+
 // LoadProfile reads profile.json or initializes it with defaults.
 func (s *Store) LoadProfile() (model.UserProfile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadProfileLocked()
+}
+
+func (s *Store) loadProfileLocked() (model.UserProfile, error) {
 
 	if err := s.EnsureDirs(); err != nil {
 		return model.UserProfile{}, err
@@ -254,8 +283,7 @@ func (s *Store) loadItemsLocked() ([]model.PromoItem, error) {
 		if werr := atomicWriteJSON(s, s.ItemsFile, empty); werr != nil {
 			return empty, werr
 		}
-		s.itemCache = empty
-		s.itemStat, _ = os.Stat(s.ItemsFile)
+		s.cacheSavedItems(empty)
 		return empty, nil
 	}
 	if err != nil {
@@ -306,6 +334,24 @@ func (s *Store) LoadItemsReadOnly() ([]model.PromoItem, error) {
 func (s *Store) SaveItems(items []model.PromoItem, _ int) ([]model.PromoItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveItemsLocked(items)
+}
+
+// On Windows os.Stat(path) may resolve the file ID lazily, after an editor
+// has already replaced the file. Capture it from the open handle instead.
+func (s *Store) cacheSavedItems(items []model.PromoItem) {
+	s.itemStat, s.itemCache = nil, nil
+	f, err := os.Open(s.ItemsFile)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil {
+		s.itemStat, s.itemCache = info, cloneItems(items)
+	}
+}
+
+func (s *Store) saveItemsLocked(items []model.PromoItem) ([]model.PromoItem, error) {
 	if items == nil {
 		items = []model.PromoItem{}
 	}
@@ -315,15 +361,49 @@ func (s *Store) SaveItems(items []model.PromoItem, _ int) ([]model.PromoItem, er
 	if err := atomicWriteJSON(s, s.ItemsFile, items); err != nil {
 		return nil, err
 	}
-	s.itemCache = cloneItems(items)
-	s.itemStat, _ = os.Stat(s.ItemsFile)
+	s.cacheSavedItems(items)
 	return items, nil
+}
+
+// saveWithItems updates two already initialized files under one store lock.
+// Restore the exact original bytes (including legacy extensions) on failure
+// of the second write. This handles I/O errors, not a process crash.
+func saveWithItems[T any](s *Store, path string, value T, items []model.PromoItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := atomicWriteJSON(s, path, value); err != nil {
+		return err
+	}
+	if _, err := s.saveItemsLocked(items); err != nil {
+		return errors.Join(err, replaceFile(path, previous))
+	}
+	return nil
+}
+
+func (s *Store) SaveProfileAndItems(profile model.UserProfile, items []model.PromoItem) error {
+	profile.Normalize()
+	return saveWithItems(s, s.ProfileFile, profile, items)
+}
+
+func (s *Store) SaveRecurringAndItems(rows []model.RecurringBenefit, items []model.PromoItem) error {
+	for i := range rows {
+		rows[i].Normalize()
+	}
+	return saveWithItems(s, s.RecurringFile, rows, items)
 }
 
 // LoadRecurring reads recurring.json or initializes defaults.
 func (s *Store) LoadRecurring() ([]model.RecurringBenefit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadRecurringLocked()
+}
+
+func (s *Store) loadRecurringLocked() ([]model.RecurringBenefit, error) {
 
 	if err := s.EnsureDirs(); err != nil {
 		return nil, err
@@ -370,6 +450,10 @@ func (s *Store) SaveRecurring(benefits []model.RecurringBenefit) ([]model.Recurr
 func (s *Store) LoadClaims() ([]model.ClaimRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadClaimsLocked()
+}
+
+func (s *Store) loadClaimsLocked() ([]model.ClaimRecord, error) {
 
 	if err := s.EnsureDirs(); err != nil {
 		return nil, err

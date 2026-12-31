@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,7 @@ func (s *Server) scan(ctx context.Context, sources []crawler.Source, quiet bool)
 		return nil, ctx.Err()
 	}
 	s.progress("整理线报", true)
-	newItems, err := s.commitScan(res.NewItems)
+	newItems, err := s.commitScan(res.NewItems, &p)
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +129,14 @@ func (s *Server) scan(ctx context.Context, sources []crawler.Source, quiet bool)
 			count = s.maybeNotify(p, newItems)
 		} else {
 			count = s.NotifyFn(p.Notify, newItems)
+		}
+		if count > 0 {
+			s.writeMu.Lock()
+			err := s.savePushReceipts(newItems)
+			s.writeMu.Unlock()
+			if err != nil {
+				res.Errors = append(res.Errors, "推送状态保存失败")
+			}
 		}
 	}
 	now := time.Now().Format(time.DateTime)
@@ -153,7 +162,39 @@ func (s *Server) scan(ctx context.Context, sources []crawler.Source, quiet bool)
 		"errors":          res.Errors,
 	}, nil
 }
-func (s *Server) commitScan(rows []model.PromoItem) ([]model.PromoItem, error) {
+
+// savePushReceipts runs under writeMu. A read, delete or promotion may
+// have committed while the notification was being sent.
+func (s *Server) savePushReceipts(sent []model.PromoItem) error {
+	ids := map[string]bool{}
+	for _, it := range sent {
+		if it.Pushed {
+			ids[it.ID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.Store.LoadItems()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for i := range rows {
+		if ids[rows[i].ID] && !rows[i].Pushed {
+			rows[i].Pushed, changed = true, true
+		}
+	}
+	if changed {
+		if _, err := s.Store.SaveItems(rows, 0); err != nil {
+			return err
+		}
+		s.events.signal(false)
+	}
+	return nil
+}
+
+func (s *Server) commitScan(rows []model.PromoItem, snapshot *model.UserProfile) ([]model.PromoItem, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -163,7 +204,21 @@ func (s *Server) commitScan(rows []model.PromoItem) ([]model.PromoItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	merged, added, changed := crawler.Merge(latest, rows)
+	p, err := s.Store.LoadProfile()
+	if err != nil {
+		return nil, err
+	}
+	// Keep optional refinements on unchanged rules. If a wallet changed
+	// during collection, apply the new rules locally without repeating I/O.
+	if p.Device != snapshot.Device || p.MinAmount != snapshot.MinAmount || p.LLM != snapshot.LLM ||
+		!slices.Equal(p.Cards, snapshot.Cards) || !slices.Equal(p.LivingRegions, snapshot.LivingRegions) ||
+		!slices.Equal(p.BlockedKeywords, snapshot.BlockedKeywords) || !slices.Equal(p.Platforms, snapshot.Platforms) {
+		for i := range rows {
+			rows[i] = filter.Reevaluate(rows[i], p)
+		}
+	}
+	*snapshot = p
+	merged, added, changed := crawler.MergeWithProfile(latest, rows, p)
 	if changed {
 		if _, err = s.Store.SaveItems(merged, 0); err != nil {
 			return nil, err
@@ -243,6 +298,7 @@ func (s *Server) handleEnrich(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
+	before := slices.Clone(candidates)
 	crawler.EnrichBatch(ctx, candidates, func(ctx context.Context, it model.PromoItem) model.PromoItem { return crawler.Enrich(ctx, it, p) })
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -261,19 +317,12 @@ func (s *Server) handleEnrich(w http.ResponseWriter, r *http.Request) {
 		byID[latest[i].ID] = &latest[i]
 	}
 	enriched, images := 0, 0
-	for _, next := range candidates {
-		it := byID[next.ID]
-		if it == nil {
-			continue
-		}
-		if len(next.Images) > len(it.Images) || next.Body != it.Body {
-			if len(next.Images) > len(it.Images) {
-				images += len(next.Images) - len(it.Images)
-				it.Images = next.Images
+	for i, next := range candidates {
+		if it := byID[next.ID]; it != nil {
+			if changed, added := crawler.ApplyEnrichment(it, before[i], next, p); changed {
+				enriched++
+				images += added
 			}
-			it.Body = next.Body
-			*it = filter.Reevaluate(*it, p)
-			enriched++
 		}
 	}
 	if enriched > 0 {
@@ -289,7 +338,7 @@ func (s *Server) handleEnrich(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 404, "未找到该线报")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"item": it, "images_count": len(it.Images)})
+		writeJSON(w, 200, map[string]any{"item": it, "images_count": len(it.Images), "new_images": images, "enriched": enriched > 0})
 		return
 	}
 	writeJSON(w, 200, map[string]int{"checked": len(candidates), "enriched": enriched, "new_images": images})

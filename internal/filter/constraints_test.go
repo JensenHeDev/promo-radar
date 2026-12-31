@@ -8,6 +8,63 @@ import (
 	"promo-radar/internal/model"
 )
 
+func TestLegacyCityInProvinceAndTierExclusions(t *testing.T) {
+	p := model.UserProfile{Cards: []model.CardAccount{{Bank: "招行", Region: "广州市", Province: "广州市", Tier: "二类"}}}
+	for _, tc := range []struct{ title, verdict string }{
+		{"广东省招行领红包", "matched"},
+		{"深圳招行领红包", "unheld"},
+		{"招行借记卡领红包，二类户除外", "maybe"},
+		{"招行不支持二类户领红包", "maybe"},
+		{"招行一、二类户可领，三类户除外", "matched"},
+	} {
+		got := EvaluatePromo(EvalInput{Profile: p, Title: tc.title})
+		if got.Verdict != tc.verdict || (tc.verdict == "maybe" && len(got.MatchedCards) > 0) {
+			t.Errorf("%s got %s want %s", tc.title, got.Verdict, tc.verdict)
+		}
+	}
+}
+
+func TestRefinementRespectsWalletAndMinimum(t *testing.T) {
+	p := model.UserProfile{MinAmount: 2}
+	unheld := EvaluatePromo(EvalInput{Title: "招行信用卡领5元", Profile: p})
+	const accept = `{"verdict":"matched","score":5}`
+	if got := applyRefinement(unheld, p, accept); got.Verdict != "unheld" || got.Category != "unheld_bank" || got.Score != 2 {
+		t.Fatal("refinement supplied a missing bank card")
+	}
+	p.Cards = []model.CardAccount{{Bank: "招行", Tier: "二类"}}
+	maybe := Reevaluate(unheld, p)
+	if got := applyRefinement(maybe, p, accept); got.Verdict != "maybe" {
+		t.Fatal("refinement bypassed card restriction")
+	}
+	item := EvaluatePromo(EvalInput{Title: "招行领5元", Profile: p})
+	if got := applyRefinement(item, p, `{"estimated_amount":1,"verdict":"matched"}`); got.Verdict != "filtered" || got.Category != "filtered" || got.Score != 1 || len(got.MatchedCards) > 0 {
+		t.Fatal("refinement ignored minimum or left inconsistent metadata")
+	}
+	if got := applyRefinement(item, p, `{"estimated_amount":-9}`); got.EstimatedAmount == nil || *got.EstimatedAmount != 5 {
+		t.Fatal("accepted invalid amount")
+	}
+}
+
+func TestDeadlineLineSurvivesPaste(t *testing.T) {
+	for _, raw := range []string{"招行领红包，截止 18:00", "招行红包 明天 18:00截止", "示例 12:00\n招行红包\n截止 18:00", "招行领红包\n截止 18:00"} {
+		blocks := SplitChatPaste(raw)
+		if len(blocks) != 1 || ExtractDeadline(NormalizeText(blocks[0].Text), time.Now()) == "" {
+			t.Errorf("deadline missing from %q", raw)
+		}
+	}
+}
+
+func TestCalendarDoesNotImplyMonthly(t *testing.T) {
+	for title, want := range map[string]string{
+		"12月31日截止": "flash", "1月1号开抢": "flash", "每日签到，21号截止": "daily",
+		"每月1日领红包": "monthly", "每周一签到": "weekly",
+	} {
+		if got := DetectRecurrence(title); got != want {
+			t.Errorf("%s got %s want %s", title, got, want)
+		}
+	}
+}
+
 func TestCardEligibilityRequiresOneAccount(t *testing.T) {
 	profile := model.UserProfile{Cards: []model.CardAccount{
 		{Bank: "招行", Region: "广州市", Province: "广东省", Tier: "Ⅱ类户"},
@@ -67,6 +124,11 @@ func TestExtractAmountBenefitsAndCalendarNoise(t *testing.T) {
 		name, text string
 		want       float64 // negative denotes no cash amount
 	}{
+		{"gift", "满100元送5元券", 5},
+		{"thresholdAfter", "10元券，满100元可用", 10},
+		{"percentOnly", "消费返5%", -1},
+		{"discountOnly", "满100元打8折", -1},
+		{"jiao", "立减5角", 0.5},
 		{"multiple", "满100元减8元，满200元减12.5元", 12.5},
 		{"combined", "消费100元可以立减3.2元", 3.2},
 		{"maximum", "满200元最高减15元", 15},

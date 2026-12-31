@@ -52,6 +52,28 @@ func normalizeBaseURL(raw string) (string, error) {
 	return cleaned, nil
 }
 
+func readReply(body io.Reader) ([]byte, error) {
+	const maxReply = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(body, maxReply+1))
+	if err != nil || len(raw) > maxReply {
+		return nil, errors.New("读取同步响应失败")
+	}
+	return raw, nil
+}
+
+// Existing servers may acknowledge an update/delete with an empty 200.
+// If a body is provided, reject corrupt responses and explicit failures.
+func acknowledged(body []byte) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	var result struct {
+		OK    *bool  `json:"ok"`
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &result) == nil && (result.OK == nil || *result.OK) && result.Error == ""
+}
+
 func extractError(status int, body []byte) string {
 	var data map[string]any
 	if err := json.Unmarshal(body, &data); err == nil {
@@ -60,10 +82,6 @@ func extractError(status int, body []byte) string {
 		}
 	}
 	return fmt.Sprintf("HTTP %d", status)
-}
-
-func round2(v float64) float64 {
-	return math.Round(v*100) / 100
 }
 
 func truncRunes(s string, max int) string {
@@ -95,11 +113,11 @@ func ClaimToWealthPayload(claim model.ClaimRecord) map[string]any {
 		}
 	}
 
-	cost := round2(math.Max(0, claim.CostYuan))
-	face := round2(math.Max(0, claim.FaceValueYuan))
+	cost := model.Money(math.Max(0, claim.CostYuan))
+	face := model.Money(math.Max(0, claim.FaceValueYuan))
 	actual := 0.0
 	if claim.Status == "sold" {
-		actual = round2(math.Max(0, claim.ActualIncomeYuan))
+		actual = model.Money(math.Max(0, claim.ActualIncomeYuan))
 	}
 
 	return map[string]any{
@@ -139,7 +157,10 @@ func (c *Client) login(base string, cfg model.WealthSyncConfig) (string, error) 
 		return "", err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readReply(resp.Body)
+	if err != nil {
+		return "", err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("登录失败: %s", extractError(resp.StatusCode, body))
 	}
@@ -206,8 +227,8 @@ func (c *Client) requestAuthed(cfg model.WealthSyncConfig, method, path string, 
 			return 0, nil, derr
 		}
 		defer resp.Body.Close()
-		rb, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, rb, nil
+		rb, err := readReply(resp.Body)
+		return resp.StatusCode, rb, err
 	}
 
 	status, rb, err := doReq(token)
@@ -276,14 +297,14 @@ func (c *Client) SyncClaimCreate(cfg model.WealthSyncConfig, claim model.ClaimRe
 	if status != http.StatusOK {
 		return SyncResult{OK: false, Error: extractError(status, rb)}
 	}
-	var data map[string]any
-	_ = json.Unmarshal(rb, &data)
-	var rid *int
-	if f, ok := data["id"].(float64); ok {
-		v := int(f)
-		rid = &v
+	var data struct {
+		ID int   `json:"id"`
+		OK *bool `json:"ok"`
 	}
-	return SyncResult{OK: true, RemoteID: rid}
+	if json.Unmarshal(rb, &data) != nil || data.ID <= 0 || data.OK != nil && !*data.OK {
+		return SyncResult{Error: "未收到有效的云端记录标识"}
+	}
+	return SyncResult{OK: true, RemoteID: &data.ID}
 }
 
 // SyncClaimUpdate updates an existing wool record in Personal Wealth (falling back to create on 404).
@@ -300,7 +321,7 @@ func (c *Client) SyncClaimUpdate(cfg model.WealthSyncConfig, claim model.ClaimRe
 	if status == http.StatusNotFound {
 		return c.SyncClaimCreate(cfg, claim)
 	}
-	if status != http.StatusOK {
+	if status != http.StatusOK || !acknowledged(rb) {
 		return SyncResult{OK: false, Error: extractError(status, rb)}
 	}
 	v := *claim.WealthSyncID
@@ -313,7 +334,7 @@ func (c *Client) SyncClaimDelete(cfg model.WealthSyncConfig, remoteID int) SyncR
 	if err != nil {
 		return SyncResult{OK: false, Error: err.Error()}
 	}
-	if status == http.StatusOK || status == http.StatusNotFound {
+	if status == http.StatusNotFound || status == http.StatusOK && acknowledged(rb) {
 		return SyncResult{OK: true}
 	}
 	return SyncResult{OK: false, Error: extractError(status, rb)}

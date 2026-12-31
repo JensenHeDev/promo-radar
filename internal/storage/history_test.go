@@ -49,7 +49,7 @@ func TestFreshInstall(t *testing.T) {
 	for range 2 { // Initialization and subsequent reads must agree.
 		p, err := s.LoadProfile()
 		if err != nil || len(p.Cards) != 0 || len(p.LivingRegions) != 0 || p.ScanIntervalMinutes != 0 ||
-			p.Notify.Enabled || p.LLM.Enabled || p.WealthSync.Enabled {
+			p.Notify.Enabled || p.Notify.DesktopToast || p.LLM.Enabled || p.WealthSync.Enabled {
 			t.Fatal("fresh installation must start empty with integrations and scheduling disabled")
 		}
 		benefits, err := s.LoadRecurring()

@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 
 	"strings"
 	"sync"
@@ -267,28 +266,12 @@ func periodKey(now time.Time, cycle string) string {
 	}
 }
 
-// Round each decimal input to cents before subtracting costs. Converting
-// through the shortest decimal avoids rounding 10.075 down to 10.07.
-func money(v float64) float64 {
-	str := strconv.FormatFloat(math.Abs(v), 'f', -1, 64)
-	whole, fraction, _ := strings.Cut(str, ".")
-	if len(fraction) <= 2 {
-		return v
-	}
-	fraction += "000"
-	rounded, _ := strconv.ParseFloat(whole+"."+fraction[:2], 64)
-	if fraction[2] >= '5' {
-		rounded += 0.01
-	}
-	return math.Copysign(round2(rounded), v)
-}
-
 func claimPNLYuan(c model.ClaimRecord) float64 {
 	if c.Status == "sold" {
-		return round2(money(c.ActualIncomeYuan) - money(c.CostYuan))
+		return round2(model.Money(c.ActualIncomeYuan) - model.Money(c.CostYuan))
 	}
 	if c.Status == "expired" {
-		return -money(c.CostYuan)
+		return -model.Money(c.CostYuan)
 	}
 	return 0.0
 }
@@ -316,7 +299,7 @@ func computeClaimsSummary(claims []model.ClaimRecord, monthKey string) model.Cla
 		pnl := claimPNLYuan(c)
 		pend := 0.0
 		if c.Status == "pending" {
-			pend = money(c.FaceValueYuan)
+			pend = model.Money(c.FaceValueYuan)
 		}
 		totalCount++
 		totalRealized = round2(totalRealized + pnl)
@@ -551,6 +534,12 @@ func (s *Server) StartScheduler(ctx context.Context) {
 		}
 
 		s.scanMu.Lock()
+		// The timer can fire while a manual scan owns scanMu. Recheck
+		// after waiting so a pause or a reschedule wins over the old timer.
+		if ctx.Err() != nil || s.getScheduleVer() != ver {
+			s.scanMu.Unlock()
+			continue
+		}
 		res, runErr := s.scan(ctx, s.sources, true)
 		s.scanMu.Unlock()
 
@@ -607,26 +596,12 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	profile, err := s.Store.LoadProfile()
+	snapshot, err := s.Store.LoadDashboard()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items, err := s.Store.LoadItemsReadOnly()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	recurring, err := s.Store.LoadRecurring()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	claims, err := s.Store.LoadClaims()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	profile, items, recurring, claims := snapshot.Profile, snapshot.Items, snapshot.Recurring, snapshot.Claims
 
 	now := time.Now()
 	periodMonth := periodKey(now, "monthly")
@@ -642,12 +617,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	for _, b := range recurring {
 		if b.Status == "active" {
 			activeRec = append(activeRec, b)
-			totalActiveValue = round2(totalActiveValue + b.EstimatedValue)
+			totalActiveValue = round2(totalActiveValue + model.Money(b.EstimatedValue))
 			pk := periodKey(now, b.Cycle)
 			for _, cp := range b.ClaimedPeriods {
 				if cp == pk {
 					claimedThisMonth = append(claimedThisMonth, b)
-					claimedValue = round2(claimedValue + b.EstimatedValue)
+					claimedValue = round2(claimedValue + model.Money(b.EstimatedValue))
 					break
 				}
 			}
@@ -884,7 +859,7 @@ func (s *Server) handleIngestText(w http.ResponseWriter, r *http.Request) {
 		created = append(created, filter.EnhanceWithContext(r.Context(), item, profile))
 	}
 
-	merged, created, changed := crawler.Merge(existing, created)
+	merged, created, changed := crawler.MergeWithProfile(existing, created, profile)
 	skippedDup := len(blocks) - len(created)
 	if changed {
 		if _, err = s.Store.SaveItems(merged, 0); err != nil {
@@ -892,8 +867,11 @@ func (s *Server) handleIngestText(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(created) > 0 {
-		s.NotifyFn(profile.Notify, created)
+	var warnings []string
+	if len(created) > 0 && s.NotifyFn(profile.Notify, created) > 0 {
+		if err := s.savePushReceipts(created); err != nil {
+			warnings = append(warnings, "推送状态保存失败")
+		}
 	}
 
 	matched, maybe, filtered := 0, 0, 0
@@ -910,6 +888,7 @@ func (s *Server) handleIngestText(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"parsed_blocks": len(blocks),
+		"warnings":      warnings,
 		"added_count":   len(created),
 		"skipped_dup":   skippedDup,
 		"matched":       matched,
@@ -1010,7 +989,7 @@ func (s *Server) handleIngestInbox(w http.ResponseWriter, r *http.Request) {
 			processed = append(processed, fpath)
 		}
 	}
-	merged, created, changed := crawler.Merge(existing, created)
+	merged, created, changed := crawler.MergeWithProfile(existing, created, profile)
 	if changed {
 		if _, err = s.Store.SaveItems(merged, 0); err != nil {
 			writeError(w, 500, "")
@@ -1046,10 +1025,16 @@ func (s *Server) handleIngestInbox(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) recomputeAllSync() (map[string]int, error) {
-	profile, err := s.Store.LoadProfile()
-	if err != nil {
-		return nil, err
+func (s *Server) recomputeAllSync(newProfile *model.UserProfile) (map[string]int, error) {
+	var profile model.UserProfile
+	if newProfile != nil {
+		profile = *newProfile
+	} else {
+		var err error
+		profile, err = s.Store.LoadProfile()
+		if err != nil {
+			return nil, err
+		}
 	}
 	items, err := s.Store.LoadItems()
 	if err != nil {
@@ -1069,7 +1054,12 @@ func (s *Server) recomputeAllSync() (map[string]int, error) {
 		}
 		updated = append(updated, newIt)
 	}
-	if _, err := s.Store.SaveItems(updated, 0); err != nil {
+	if newProfile != nil {
+		err = s.Store.SaveProfileAndItems(profile, updated)
+	} else {
+		_, err = s.Store.SaveItems(updated, 0)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return map[string]int{
@@ -1081,7 +1071,7 @@ func (s *Server) recomputeAllSync() (map[string]int, error) {
 }
 
 func (s *Server) handleRecomputeItems(w http.ResponseWriter, r *http.Request) {
-	res, err := s.recomputeAllSync()
+	res, err := s.recomputeAllSync(nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1189,6 +1179,7 @@ func (s *Server) handlePromoteItem(w http.ResponseWriter, r *http.Request) {
 		LastVerified:       time.Now().Format("2006-01"),
 		ClaimedPeriods:     []string{},
 		SourceURL:          target.URL,
+		SourceItemID:       target.ID,
 	}
 	benefit.Normalize()
 	if !validBenefit(benefit) {
@@ -1208,18 +1199,8 @@ func (s *Server) handlePromoteItem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	recurring = append([]model.RecurringBenefit{benefit}, recurring...)
-	if _, err := s.Store.SaveRecurring(recurring); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	items[targetIdx].PromotedToRecurring = true
-	if _, err = s.Store.SaveItems(items, 0); err != nil {
-		// Revert the newly prepended benefit if the second file could not commit.
-		if _, rollbackErr := s.Store.SaveRecurring(recurring[1:]); rollbackErr != nil {
-			writeError(w, 500, "")
-			return
-		}
+	if err := s.Store.SaveRecurringAndItems(recurring, items); err != nil {
 		writeError(w, 500, "")
 		return
 	}
@@ -1270,10 +1251,15 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile := prev
-	profile.Cards = append([]model.CardAccount{}, prev.Cards...)
+	// Decode a replacement list into fresh elements. Missing fields must never
+	// be inherited from a different card at the same array index.
+	profile.Cards = nil
 	if hasBody, err := decodeOptionalJSON(r, &profile); !hasBody || err != nil {
 		writeError(w, http.StatusBadRequest, "无效的 JSON 请求")
 		return
+	}
+	if profile.Cards == nil {
+		profile.Cards = prev.Cards
 	}
 	profile.Normalize()
 
@@ -1302,19 +1288,14 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请检查金额与扫描间隔")
 		return
 	}
-	saved, err := s.Store.SaveProfile(profile)
+	recompute, err := s.recomputeAllSync(&profile)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, 500, "")
 		return
 	}
 	s.notifyScheduleChange()
-	recompute, err := s.recomputeAllSync()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile":   maskProfile(saved),
+		"profile":   maskProfile(profile),
 		"recompute": recompute,
 	})
 }
@@ -1334,6 +1315,7 @@ func (s *Server) handleCreateRecurring(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "无效的 JSON 请求")
 		return
 	}
+	benefit.SourceItemID = "" // Only promotion creates a link to a feed item.
 	benefit.Normalize()
 	if !validBenefit(benefit) {
 		writeError(w, 400, "请检查活动名称、打卡周期、提醒日与金额")
@@ -1388,7 +1370,9 @@ func (s *Server) handleUpdateRecurring(w http.ResponseWriter, r *http.Request) {
 	for idx, b := range recurring {
 		if b.ID == benefitID {
 			updated.ID = benefitID
+			updated.SourceItemID = b.SourceItemID
 			updated.ClaimedPeriods = b.ClaimedPeriods
+			updated.LastVerified = b.LastVerified
 			recurring[idx] = updated
 			if _, err := s.Store.SaveRecurring(recurring); err != nil {
 				writeError(w, 500, "")
@@ -1409,10 +1393,12 @@ func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	remaining := make([]model.RecurringBenefit, 0, len(recurring))
+	var sourceID string
 	found := false
 	for _, b := range recurring {
 		if b.ID == benefitID {
 			found = true
+			sourceID = b.SourceItemID
 			continue
 		}
 		remaining = append(remaining, b)
@@ -1421,7 +1407,22 @@ func (s *Server) handleDeleteRecurring(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "未找到该台账条目")
 		return
 	}
-	if _, err := s.Store.SaveRecurring(remaining); err != nil {
+	if sourceID == "" {
+		_, err = s.Store.SaveRecurring(remaining)
+	} else {
+		var items []model.PromoItem
+		items, err = s.Store.LoadItems()
+		if err == nil {
+			for i := range items {
+				if items[i].ID == sourceID {
+					items[i].PromotedToRecurring = false
+					break
+				}
+			}
+			err = s.Store.SaveRecurringAndItems(remaining, items)
+		}
+	}
+	if err != nil {
 		writeError(w, 500, "")
 		return
 	}
@@ -1671,7 +1672,7 @@ func (s *Server) handleSettleClaim(w http.ResponseWriter, r *http.Request) {
 			}
 			updated := old
 			updated.Status = "sold"
-			updated.ActualIncomeYuan = money(income)
+			updated.ActualIncomeYuan = model.Money(income)
 
 			profile, perr := s.Store.LoadProfile()
 			if perr == nil && profile.WealthSync.Enabled && profile.WealthSync.AutoSync {
@@ -1718,8 +1719,16 @@ func (s *Server) handleDeleteClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target.WealthSyncID != nil {
-		if profile, perr := s.Store.LoadProfile(); perr == nil && profile.WealthSync.Enabled {
-			_ = s.Wealth.SyncClaimDelete(profile.WealthSync, *target.WealthSyncID)
+		profile, perr := s.Store.LoadProfile()
+		if perr != nil {
+			writeError(w, 500, "")
+			return
+		}
+		if profile.WealthSync.Enabled && profile.WealthSync.AutoSync {
+			if res := s.Wealth.SyncClaimDelete(profile.WealthSync, *target.WealthSyncID); !res.OK {
+				writeError(w, http.StatusConflict, "云端删除失败，本地记录已保留，请稍后重试")
+				return
+			}
 		}
 	}
 	if _, err := s.Store.SaveClaims(remaining); err != nil {

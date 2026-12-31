@@ -47,6 +47,12 @@ func (f forum) scan(ctx context.Context, cli *http.Client, p model.UserProfile, 
 	for _, it := range history {
 		known[it.ID] = true
 		active[it.Source] = true
+		for _, id := range it.AlsoSeenIDs {
+			known[id] = true
+			if i := strings.LastIndexByte(id, '_'); i > 0 {
+				active[id[:i]] = true
+			}
+		}
 	}
 	remaining := 40
 	boards := append([]boardDef{}, f.boards...)
@@ -84,25 +90,28 @@ func (f forum) scan(ctx context.Context, cli *http.Client, p model.UserProfile, 
 				break
 			}
 			result.FetchedThreads += len(posts)
-			hit := false
+			before := len(threads)
 			for _, post := range posts {
 				id := b.Source + "_" + post.TID
 				if known[id] {
-					hit = true
 					continue
 				}
 				known[id] = true
 				threads = append(threads, post)
 			}
-			if hot || hit || !active[b.Source] {
+			// A pinned or repeated entry can precede new posts. Only stop an
+			// incremental scan when the whole page has already been seen.
+			if hot || len(threads) == before || !active[b.Source] || page == 4 {
 				break
 			}
 			if wait(ctx, 350*time.Millisecond) != nil {
 				break
 			}
 		}
+		// If a later page or detail exceeded the source budget, keep the
+		// titles already received. Explicit cancellation still stops all work.
 		for _, post := range threads {
-			if ctx.Err() != nil {
+			if ctx.Err() == context.Canceled {
 				break
 			}
 			input := filter.EvalInput{Title: post.Title, Profile: p, Source: b.Source, SourceLabel: b.Label, TID: post.TID,
@@ -111,18 +120,20 @@ func (f forum) scan(ctx context.Context, cli *http.Client, p model.UserProfile, 
 				input.Author = "清风汇总"
 			}
 			it := filter.EvaluatePromo(input)
-			if remaining > 0 && sameSite(f.base, post.URL) && (it.Verdict != "filtered" || utf8.RuneCountInString(it.Title) <= 6) {
+			if ctx.Err() == nil && remaining > 0 && sameSite(f.base, post.URL) && (it.Verdict != "filtered" || utf8.RuneCountInString(it.Title) <= 6) {
 				remaining--
-				if wait(ctx, 180*time.Millisecond) != nil {
-					break
-				}
-				if body, images, ok := f.details(ctx, cli, post.URL); ok {
-					input.Body, input.Images = body, images
-					it = filter.EvaluatePromo(input)
-					result.DetailFetched++
+				if wait(ctx, 180*time.Millisecond) == nil {
+					if body, images, ok := f.details(ctx, cli, post.URL); ok {
+						input.Body, input.Images = body, images
+						it = filter.EvaluatePromo(input)
+						result.DetailFetched++
+					}
 				}
 			}
-			result.NewItems = append(result.NewItems, filter.EnhanceWithContext(ctx, it, p))
+			if ctx.Err() == nil {
+				it = filter.EnhanceWithContext(ctx, it, p)
+			}
+			result.NewItems = append(result.NewItems, it)
 		}
 		if ctx.Err() != nil {
 			result.Errors = append(result.Errors, f.name+" 已超时或取消")
@@ -163,6 +174,26 @@ func (f forum) enrich(ctx context.Context, cli *http.Client, it model.PromoItem,
 	}
 	it.Images = appendImages(it.Images, images)
 	return filter.Reevaluate(it, p)
+}
+
+// ApplyEnrichment merges just the changes fetched since the snapshot. A
+// concurrent scan may already have supplied better text or different images.
+func ApplyEnrichment(latest *model.PromoItem, before, next model.PromoItem, p model.UserProfile) (bool, int) {
+	if latest.URL != before.URL {
+		return false, 0
+	}
+	count := len(latest.Images)
+	if len(next.Images) > len(before.Images) {
+		// enrich only appends to the original image list.
+		latest.Images = appendImages(latest.Images, next.Images[len(before.Images):])
+	}
+	added := len(latest.Images) - count
+	if next.Body != "" && next.Body != before.Body && latest.Body == before.Body {
+		latest.Body = next.Body
+		*latest = filter.Reevaluate(*latest, p)
+		return true, added
+	}
+	return added > 0, added
 }
 
 // Each worker owns its result slot. Cancellation stops scheduling new requests.

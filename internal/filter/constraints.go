@@ -15,13 +15,14 @@ const (
 )
 
 var (
-	discount        = regexp.MustCompile(`(?:满|消费|最低)\s*\d+(?:\.\d+)?\s*(?:元|块|亓)?\s*[,，]?\s*(?:可以|可)?\s*(?:最高|随机)?\s*立?(?:减|返|抵)\s*(\d+(?:\.\d+)?)\s*(毛|角|%|％|折)?`)
+	discount        = regexp.MustCompile(`(?:满|消费|最低)\s*\d+(?:\.\d+)?\s*(?:元|块|亓)?\s*[,，]?\s*(?:可以|可)?\s*(?:最高|随机)?\s*立?(?:减|返|抵|赠送|送|赠)\s*(\d+(?:\.\d+)?)\s*(毛|角|%|％|折)?`)
 	calendarNoise   = regexp.MustCompile(`20\d\d[年./-]\d{1,2}[月./-]\d{1,2}[日号]?|\d{1,2}[月/]\d{1,2}[日号]?|(?:截止|截至|到期|有效期至)\s*\d{1,2}[.-]\d{1,2}|\d{1,2}[.-]\d{1,2}\s*(?:截止|到期|结束)|` + deadlineClock)
 	deadlineRe      = regexp.MustCompile(deadlineDay + `(?:\s*` + deadlineClock + `)?|` + deadlineClock)
 	deadlineDayRe   = regexp.MustCompile("^" + deadlineDay)
 	deadlineClockRe = regexp.MustCompile(deadlineClock + "$")
 	deadlinePrefix  = regexp.MustCompile(`(?:截止|截至|到期|结束|失效|有效期至|有效至|限时至|仅限|最后一天)(?:时间)?(?:为|是|至|到)?\s*[:：]?\s*$`)
 	deadlineSuffix  = regexp.MustCompile(`^\s*(?:前(?:领取|使用|兑换|有效)|(?:活动)?(?:截止|截至|结束|到期|失效)|(?:是|为)?最后一天)`)
+	excludedTier    = regexp.MustCompile(`(?:不支持|不含|不包括|不适用于|排除|非)\s*[一二三]类(?:户|卡)?|[一二三]类(?:户|卡)?\s*(?:除外|不参与|不可用|不适用|不能参加)`)
 	excludedCard    = regexp.MustCompile(`(?:不支持|不含|不包括|不适用于|排除|非)\s*(信用卡|借记卡)|(信用卡|借记卡)\s*(?:除外|不参与|不可用|不适用|不能参加)`)
 	tierNames       = strings.NewReplacer("Ⅰ类", "一类", "Ⅱ类", "二类", "Ⅲ类", "三类", "1类", "一类", "2类", "二类", "3类", "三类", "贷记卡", "信用卡", "储蓄卡", "借记卡", "一二类", "一类二类", "一、二类", "一类二类", "一/二类", "一类二类")
 )
@@ -148,7 +149,16 @@ func eligibleCards(text string, cards []model.CardAccount) ([]model.CardAccount,
 	if noDebit {
 		credit, debit = true, false
 	}
-	var tiers []string
+	// Strip explicit exclusions before collecting positive requirements.
+	var forbidden, tiers []string
+	text = excludedTier.ReplaceAllStringFunc(text, func(s string) string {
+		for _, tier := range []string{"一类", "二类", "三类"} {
+			if strings.Contains(s, tier) {
+				forbidden = appendUnique(forbidden, tier)
+			}
+		}
+		return " "
+	})
 	for _, v := range []string{"一类", "二类", "三类"} {
 		if strings.Contains(text, v) {
 			tiers = append(tiers, v)
@@ -157,6 +167,9 @@ func eligibleCards(text string, cards []model.CardAccount) ([]model.CardAccount,
 	var hits []model.CardAccount
 	for _, c := range cards {
 		t := tierNames.Replace(c.Tier)
+		if containsAny(t, forbidden) {
+			continue
+		}
 		ok := len(tiers) == 0 || containsAny(t, tiers)
 		if credit && !debit && len(tiers) == 0 {
 			ok = strings.Contains(t, "信用卡")
@@ -175,6 +188,9 @@ func eligibleCards(text string, cards []model.CardAccount) ([]model.CardAccount,
 		}
 	}
 	if len(hits) == 0 {
+		if len(forbidden) > 0 && len(tiers) == 0 {
+			return nil, "活动排除" + strings.Join(forbidden, "/") + "户，请核实"
+		}
 		need := "借记卡"
 		if credit {
 			need = "信用卡"
@@ -195,6 +211,7 @@ func Reevaluate(it model.PromoItem, p model.UserProfile) model.PromoItem {
 	next := EvaluatePromo(EvalInput{Title: it.Title, Body: it.Body, Profile: p, Source: it.Source, SourceLabel: it.SourceLabel,
 		TID: it.TID, URL: it.URL, Author: it.Author, PublishedAt: it.PublishedAt, FetchedAt: it.FetchedAt,
 		Views: it.Views, Replies: it.Replies, Images: it.Images, ItemID: it.ID})
+	next.AlsoSeenIDs = it.AlsoSeenIDs
 	next.Read, next.AlsoSeen, next.PromotedToRecurring, next.Pushed = it.Read, it.AlsoSeen, it.PromotedToRecurring, it.Pushed
 	if it.ExpiresAt != "" {
 		next.ExpiresAt = it.ExpiresAt
